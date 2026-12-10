@@ -54,3 +54,5 @@ dist/
 # Local development
 *.log
 .DS_Store
+.vercel
+.env*

@@ -1,0 +1,11 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // All application data is accessed through Next.js API routes using the
+    // Firebase Admin SDK. The server verifies student ID tokens and checks the
+    // separate signed administrator session before reading private records.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

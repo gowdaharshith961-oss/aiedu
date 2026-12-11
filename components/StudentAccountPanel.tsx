@@ -85,7 +85,11 @@ export default function StudentAccountPanel() {
       await signInWithCustomToken(firebaseAuth, data.customToken);
       setUsername(normalizedUsername);
       setPassword("");
-      setNotice(data.needsProfile ? "Account created. Complete your learner profile below." : "Welcome back. Your learning record is ready.");
+      if (!data.needsProfile) {
+        window.location.replace("/");
+        return;
+      }
+      setNotice("Account created. Complete your learner profile below.");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Unable to complete your account request.");
     } finally { setBusy(false); }
@@ -105,7 +109,8 @@ export default function StudentAccountPanel() {
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || "Could not save your profile.");
       await loadStudentData(user);
-      setNotice("Your learner profile has been saved. Your progress will sync across devices when you sign in.");
+      setNotice("Your learner profile has been saved. Opening your learning space…");
+      window.location.replace("/");
     } catch (caught) { setError(caught instanceof Error ? caught.message : "Could not save your profile."); }
     finally { setBusy(false); }
   }
@@ -177,6 +182,7 @@ export default function StudentAccountPanel() {
           )}
         </section>
       </div>
+      <p className="mt-5 text-center text-xs text-slate-500">Administrator? <Link href="/?admin=1" className="font-semibold text-indigo-700 hover:underline">Sign in here</Link>.</p>
       <p className="mt-5 text-center text-[11px] text-slate-400">Student passwords are hashed server-side and are never visible to administrators. Admins can see learning activity, scores and profile details the student chooses to provide.</p>
     </main>
   );

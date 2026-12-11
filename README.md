@@ -2,120 +2,72 @@
 
 **Bridging the educational divide through artificial intelligence.**
 
-EduBridge AI is an inclusive education platform designed to improve access to quality learning for underprivileged students.
-
 ## 🌐 Live Application
 
-**Visit EduBridge AI:**  
-https://aiedu-smoky.vercel.app
+**Visit EduBridge AI:** https://aiedu-smoky.vercel.app
 
 ## Features
 
-- Student learning dashboard
-- Gemini-powered AI tutor
-- English, Kannada and Hindi language support
-- Mathematics, Science and English learning resources
-- Interactive quizzes and scoring
-- Learning progress and achievements
-- Administrator login and content management
-- Responsive interface for desktop and mobile
+- Student sign-up and login using username and password only
+- Required learner name profile; optional email and phone details
+- Firebase Authentication custom tokens and shared Cloud Firestore data
+- Shared administrator-published course and lesson library
+- Personalized lesson completion and achievements
+- 35-question pools for Mathematics, Science and English; 10 random questions per quiz attempt
+- Subject-selecting Gemini AI Tutor with Markdown-formatted answers
+- Admin dashboard with aggregate charts and individual student records
+- English, Kannada and Hindi interface options
 
-> **Note:** Administrator-created courses and student progress currently use browser-local storage. Content is not yet synchronized between different users or devices.
+## Technology
 
-## Technology Stack
-
-- Next.js 16
-- React 19
-- TypeScript
-- Tailwind CSS
+- Next.js 16, React 19 and TypeScript
+- Tailwind CSS and Lucide React
+- Firebase Authentication, Firebase Admin SDK and Cloud Firestore
 - Google Gemini API
-- Lucide React
 - Vercel
 
-## Getting Started
+## Account and data notes
 
-### 1. Clone the repository
+- Student accounts use a username and password; a name is required after sign-up, while email and phone are optional.
+- Student passwords are salted and hashed by the server. Passwords are never shown in Admin analytics.
+- Since email is optional, email-based password recovery is unavailable for students who do not add an email address.
+- AI Tutor activity is recorded by subject and count; full chat transcripts are not stored in student analytics.
+- Each subject has 35 English-language questions. A quiz attempt draws 10 questions and rotates through unseen questions for that student account.
+- Admin analytics currently loads up to 500 student profiles, 3,000 recent quiz attempts and 5,000 recent activity events per refresh. Pagination is a future scale-up task.
+- Progress stored by the earlier browser-only prototype is not automatically migrated to Firestore.
 
-```bash
+## Local setup
+
+```powershell
 git clone https://github.com/gowdaharshith961-oss/aiedu.git
 cd aiedu
-```
-
-### 2. Install dependencies
-
-```bash
 npm install
 ```
 
-### 3. Configure environment variables
+Create `.env.local` using `.env.example` as a guide. Configure Firebase using [FIREBASE_SETUP.md](FIREBASE_SETUP.md), then run:
 
-Create a `.env.local` file in the project root using `.env.example` as a reference.
-
-Required variables:
-
-```env
-GEMINI_API_KEY=your_gemini_api_key
-GEMINI_MODEL=your_available_gemini_model
-ADMIN_PASSWORD=your_admin_password
-ADMIN_SESSION_SECRET=your_random_secret
-```
-
-Never commit `.env.local` or expose API keys, passwords or session secrets.
-
-### 4. Start the development server
-
-```bash
+```powershell
 npm run dev
 ```
 
-Open http://localhost:3000 in your browser.
+Open http://localhost:3000.
 
-### 5. Create a production build
+## Environment variables
 
-```bash
-npm run build
-```
+- `GEMINI_API_KEY`, `GEMINI_MODEL`
+- `ADMIN_PASSWORD`, `ADMIN_SESSION_SECRET`
+- `NEXT_PUBLIC_FIREBASE_API_KEY`
+- `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN`
+- `NEXT_PUBLIC_FIREBASE_PROJECT_ID`
+- `NEXT_PUBLIC_FIREBASE_APP_ID`
+- `FIREBASE_SERVICE_ACCOUNT_KEY` (server-side secret)
 
-## Project Structure
+Never commit `.env.local`, service-account JSON, API keys, passwords or session secrets.
 
-```text
-edubridge-ai/
-├── app/
-│   ├── api/
-│   │   ├── admin/
-│   │   └── chat/
-│   ├── page.tsx
-│   ├── layout.tsx
-│   └── globals.css
-├── components/
-│   └── AITutor.tsx
-├── public/
-├── .env.example
-├── .gitignore
-├── package.json
-└── README.md
-```
+## Current limitations
 
-## Deployment
-
-EduBridge AI is deployed using Vercel.
-
-**Live website:** https://aiedu-smoky.vercel.app
-
-## Future Improvements
-
-- Firebase or Supabase cloud database
-- Student registration and authentication
-- Shared course and lesson management
-- Teacher and administrator roles
-- Advanced learning analytics
-- Offline learning support
-- More regional languages
-
-## Contributing
-
-Contributions, suggestions and improvements are welcome.
+Quiz question text is currently in English (interface labels are multilingual). Accounts without an optional email cannot use email-based password recovery. Historical progress saved only in browser localStorage is not automatically migrated to Firestore.
 
 ## License
 
-This project is currently maintained as an educational project.
+This project is maintained as an educational project.

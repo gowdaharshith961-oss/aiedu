@@ -1,8 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 
-// With Next.js Cache Components enabled, Node.js is already the default runtime.
-// Do not export `runtime` or `dynamic` from this route.
 const COOKIE_NAME = "edubridge_admin_session";
 const SESSION_SECONDS = 60 * 60 * 8;
 
@@ -23,8 +21,7 @@ function isAuthenticated(request: NextRequest) {
   if (!token) return false;
   const [issuedAt, signature] = token.split(".");
   if (!issuedAt || !signature || !/^\d+$/.test(issuedAt)) return false;
-  const timestamp = Number(issuedAt);
-  const age = Math.floor(Date.now() / 1000) - timestamp;
+  const age = Math.floor(Date.now() / 1000) - Number(issuedAt);
   if (age < 0 || age > SESSION_SECONDS) return false;
   return equalSafe(signature, sign(issuedAt, secret));
 }
@@ -43,21 +40,12 @@ export async function POST(request: NextRequest) {
   const expectedPassword = process.env.ADMIN_PASSWORD;
   const secret = process.env.ADMIN_SESSION_SECRET;
   if (!expectedPassword?.trim() || !secret?.trim()) {
-    return NextResponse.json(
-      { error: "Admin access is not configured. Add ADMIN_PASSWORD and ADMIN_SESSION_SECRET to the real .env.local file, then restart the server." },
-      { status: 503, headers: { "Cache-Control": "no-store" } },
-    );
+    return NextResponse.json({ error: "Admin access is not configured." }, { status: 503, headers: { "Cache-Control": "no-store" } });
   }
 
-  let body: { action?: string; password?: string };
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Invalid login request." }, { status: 400 });
-  }
-
+  const body = await request.json().catch(() => ({}));
   if (body.action !== "login" || typeof body.password !== "string" || !equalSafe(body.password, expectedPassword)) {
-    return NextResponse.json({ error: "Incorrect administrator password. Check ADMIN_PASSWORD in .env.local." }, { status: 401, headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json({ error: "Incorrect administrator password." }, { status: 401, headers: { "Cache-Control": "no-store" } });
   }
 
   const issuedAt = String(Math.floor(Date.now() / 1000));

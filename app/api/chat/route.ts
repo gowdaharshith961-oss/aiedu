@@ -1,4 +1,7 @@
+import { FieldValue } from "firebase-admin/firestore";
 import { NextRequest, NextResponse } from "next/server";
+import { getFirebaseAdmin } from "../../../lib/firebase-admin";
+import { getStudentFromRequest } from "../../../lib/student-token";
 
 type IncomingMessage = { role?: unknown; content?: unknown };
 type GeminiResponse = {
@@ -47,6 +50,7 @@ async function callGemini(
   apiKey: string,
   messages: Array<{ role: string; parts: Array<{ text: string }> }>,
   language: string,
+  subject: string,
 ): Promise<GeminiCall> {
   const response = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
@@ -58,7 +62,7 @@ async function callGemini(
       },
       body: JSON.stringify({
         systemInstruction: {
-          parts: [{ text: `${SYSTEM_INSTRUCTION}\nAnswer in ${language}.` }],
+          parts: [{ text: `${SYSTEM_INSTRUCTION}\nAnswer in ${language}. The learner selected ${subject} as the study subject. Keep explanations and examples relevant to this subject. If the question is outside this subject, politely guide the learner back to it.` }],
         },
         contents: messages,
         generationConfig: {
@@ -76,6 +80,21 @@ async function callGemini(
 }
 
 export async function POST(request: NextRequest) {
+  let student: Awaited<ReturnType<typeof getStudentFromRequest>>;
+  try { student = await getStudentFromRequest(request); }
+  catch { return errorResponse("Please log in to use the AI Tutor so your learning record can be saved.", 401); }
+
+  try {
+    const { db } = getFirebaseAdmin();
+    const profile = await db.collection("users").doc(student.uid).get();
+    if (!profile.exists || profile.data()?.profileComplete !== true) {
+      return errorResponse("Complete your learner profile before using the AI Tutor.", 403);
+    }
+  } catch (error) {
+    console.error("Could not verify the student profile before AI Tutor access:", error);
+    return errorResponse("Could not verify your learner profile. Please try again.", 503);
+  }
+
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
     return errorResponse(
@@ -84,7 +103,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  let body: { messages?: unknown; language?: unknown };
+  let body: { messages?: unknown; language?: unknown; subject?: unknown };
   try {
     body = await request.json();
   } catch {
@@ -111,6 +130,7 @@ export async function POST(request: NextRequest) {
   const language = ["English", "ಕನ್ನಡ", "हिन्दी"].includes(String(body.language))
     ? String(body.language)
     : "English";
+  const subject = ["math", "science", "english", "general"].includes(String(body.subject)) ? String(body.subject) : "general";
   const model = (process.env.GEMINI_MODEL || DEFAULT_MODEL).trim();
   if (!/^gemini-[A-Za-z0-9._-]+$/.test(model)) {
     return errorResponse("GEMINI_MODEL is not a valid Gemini model name.", 500);
@@ -124,7 +144,7 @@ export async function POST(request: NextRequest) {
 
     for (const candidateModel of modelsToTry) {
       selectedModel = candidateModel;
-      const call = await callGemini(candidateModel, apiKey, messages, language);
+      const call = await callGemini(candidateModel, apiKey, messages, language, subject);
       selectedCall = call;
 
       if (call.response.ok) break;
@@ -193,6 +213,14 @@ export async function POST(request: NextRequest) {
         502,
       );
     }
+
+    try {
+      const { db } = getFirebaseAdmin();
+      await Promise.all([
+        db.collection("activityEvents").add({ uid: student.uid, type: "ai_question", subject, createdAt: FieldValue.serverTimestamp() }),
+        db.collection("users").doc(student.uid).set({ lastActiveAt: FieldValue.serverTimestamp() }, { merge: true }),
+      ]);
+    } catch (trackingError) { console.error("Could not record AI Tutor activity:", trackingError); }
 
     return NextResponse.json({ reply }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {

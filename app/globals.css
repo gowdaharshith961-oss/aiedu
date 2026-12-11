@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 :root {
-  --background: #f2f4ff;
+  --background: #eef2ff;
   --foreground: #171b32;
 }
 
@@ -17,6 +17,10 @@ body {
   min-height: 100%;
 }
 
+html {
+  scroll-behavior: smooth;
+}
+
 body {
   position: relative;
   isolation: isolate;
@@ -24,24 +28,29 @@ body {
   overflow-x: hidden;
   color: var(--foreground);
   font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
-  background: linear-gradient(125deg, #eef2ff 0%, #f5edff 28%, #e7f7ff 58%, #f2edff 82%, #edf3ff 100%);
-  background-size: 360% 360%;
-  animation: edubridge-background-flow 26s ease-in-out infinite;
+  background-color: #eef2ff;
+  background-image: linear-gradient(125deg, #e6edff 0%, #f2eaff 28%, #e0f6ff 58%, #f3eaff 82%, #e7efff 100%);
+  background-size: 350% 350%;
+  animation: edubridge-background-flow 22s ease-in-out infinite;
 }
 
+/* Large, visible moving colour fields behind every screen. */
 body::before {
   content: "";
   position: fixed;
   z-index: -1;
-  inset: -22%;
+  inset: -28%;
   pointer-events: none;
+  opacity: 0.92;
   background:
-    radial-gradient(ellipse at 18% 26%, rgba(99, 102, 241, 0.27), transparent 34%),
-    radial-gradient(ellipse at 80% 22%, rgba(56, 189, 248, 0.22), transparent 32%),
-    radial-gradient(ellipse at 60% 82%, rgba(168, 85, 247, 0.22), transparent 36%);
-  filter: blur(46px);
+    radial-gradient(ellipse at 14% 24%, rgba(99, 102, 241, 0.34), transparent 30%),
+    radial-gradient(ellipse at 82% 18%, rgba(56, 189, 248, 0.30), transparent 31%),
+    radial-gradient(ellipse at 66% 82%, rgba(168, 85, 247, 0.30), transparent 34%),
+    radial-gradient(ellipse at 38% 58%, rgba(129, 140, 248, 0.18), transparent 32%);
+  filter: blur(54px);
   transform: translate3d(0, 0, 0) scale(1);
-  animation: edubridge-aurora-drift 23s ease-in-out infinite alternate;
+  animation: edubridge-aurora-drift 18s ease-in-out infinite alternate;
+  will-change: transform;
 }
 
 body::after {
@@ -50,23 +59,29 @@ body::after {
   z-index: -1;
   inset: 0;
   pointer-events: none;
-  opacity: 0.34;
+  opacity: 0.28;
   background-image:
-    linear-gradient(rgba(99, 102, 241, 0.045) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(99, 102, 241, 0.045) 1px, transparent 1px);
-  background-size: 54px 54px;
-  mask-image: radial-gradient(ellipse at center, black 0%, transparent 78%);
+    linear-gradient(rgba(79, 70, 229, 0.07) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(79, 70, 229, 0.07) 1px, transparent 1px);
+  background-size: 52px 52px;
+  mask-image: radial-gradient(ellipse at center, black 0%, transparent 82%);
+  animation: edubridge-grid-breathe 12s ease-in-out infinite alternate;
 }
 
 @keyframes edubridge-background-flow {
-  0%, 100% { background-position: 0% 50%; }
-  50% { background-position: 100% 50%; }
+  0%, 100% { background-position: 0% 45%; }
+  50% { background-position: 100% 55%; }
 }
 
 @keyframes edubridge-aurora-drift {
-  0% { transform: translate3d(-3%, -2%, 0) scale(1); }
-  50% { transform: translate3d(3%, 2%, 0) scale(1.08); }
-  100% { transform: translate3d(-1%, 4%, 0) scale(1.03); }
+  0% { transform: translate3d(-5%, -3%, 0) scale(1); }
+  50% { transform: translate3d(4%, 3%, 0) scale(1.10); }
+  100% { transform: translate3d(-2%, 5%, 0) scale(1.04); }
+}
+
+@keyframes edubridge-grid-breathe {
+  from { opacity: 0.16; background-position: 0 0; }
+  to { opacity: 0.34; background-position: 26px 18px; }
 }
 
 @keyframes edubridge-hero-flow {
@@ -76,18 +91,29 @@ body::after {
 
 @keyframes edubridge-orb-float {
   0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
-  50% { transform: translate3d(-18px, -22px, 0) scale(1.06); }
+  50% { transform: translate3d(-20px, -24px, 0) scale(1.08); }
 }
 
 @keyframes edubridge-light-sweep {
-  0% { transform: translate3d(-18%, 10%, 0) rotate(-14deg); opacity: 0.2; }
-  50% { opacity: 0.56; }
-  100% { transform: translate3d(18%, -8%, 0) rotate(8deg); opacity: 0.24; }
+  0% { transform: translate3d(-18%, 10%, 0) rotate(-14deg); opacity: 0.22; }
+  50% { opacity: 0.62; }
+  100% { transform: translate3d(18%, -8%, 0) rotate(8deg); opacity: 0.28; }
 }
 
 @keyframes edubridge-fade-rise {
-  from { opacity: 0; transform: translate3d(0, 14px, 0); }
+  from { opacity: 0; transform: translate3d(0, 16px, 0); }
   to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes edubridge-soft-pulse {
+  0%, 100% { opacity: 0.42; }
+  50% { opacity: 0.85; }
+}
+
+.edubridge-auth-scene {
+  position: relative;
+  isolation: isolate;
+  background: transparent;
 }
 
 .edubridge-hero-live {
@@ -95,7 +121,7 @@ body::after {
   isolation: isolate;
   background: linear-gradient(118deg, #3730a3, #4f46e5, #6d28d9, #4338ca);
   background-size: 320% 320%;
-  animation: edubridge-hero-flow 16s ease-in-out infinite;
+  animation: edubridge-hero-flow 14s ease-in-out infinite;
 }
 
 .edubridge-hero-live::before {
@@ -105,21 +131,21 @@ body::after {
   inset: -45%;
   pointer-events: none;
   background:
-    radial-gradient(ellipse at 28% 42%, rgba(129, 140, 248, 0.54), transparent 30%),
-    radial-gradient(ellipse at 78% 62%, rgba(192, 132, 252, 0.38), transparent 28%),
-    radial-gradient(ellipse at 56% 10%, rgba(34, 211, 238, 0.2), transparent 24%);
+    radial-gradient(ellipse at 28% 42%, rgba(129, 140, 248, 0.58), transparent 30%),
+    radial-gradient(ellipse at 78% 62%, rgba(192, 132, 252, 0.42), transparent 28%),
+    radial-gradient(ellipse at 56% 10%, rgba(34, 211, 238, 0.24), transparent 24%);
   filter: blur(28px);
-  animation: edubridge-light-sweep 18s ease-in-out infinite alternate;
+  animation: edubridge-light-sweep 16s ease-in-out infinite alternate;
 }
 
 .edubridge-hero-live > .absolute {
   z-index: 1;
-  animation: edubridge-orb-float 11s ease-in-out infinite;
+  animation: edubridge-orb-float 10s ease-in-out infinite;
 }
 
 .edubridge-hero-live > .absolute:nth-child(2) {
-  animation-delay: -5.5s;
-  animation-duration: 14s;
+  animation-delay: -5s;
+  animation-duration: 13s;
 }
 
 .edubridge-hero-live > .relative {
@@ -132,22 +158,35 @@ body::after {
   overflow: hidden;
   background: linear-gradient(130deg, #3730a3, #4f46e5, #6d28d9, #4338ca);
   background-size: 320% 320%;
-  animation: edubridge-hero-flow 17s ease-in-out infinite;
+  animation: edubridge-hero-flow 15s ease-in-out infinite;
 }
 
+.edubridge-auth-brand::before,
 .edubridge-auth-brand::after {
   content: "";
   position: absolute;
   z-index: 0;
+  pointer-events: none;
+  border-radius: 9999px;
+  filter: blur(20px);
+}
+
+.edubridge-auth-brand::before {
   width: 85%;
   height: 85%;
-  right: -34%;
-  bottom: -38%;
-  border-radius: 9999px;
-  background: radial-gradient(circle, rgba(165, 180, 252, 0.5), rgba(129, 140, 248, 0.12) 48%, transparent 72%);
-  filter: blur(18px);
-  pointer-events: none;
-  animation: edubridge-orb-float 12s ease-in-out infinite;
+  right: -28%;
+  top: -36%;
+  background: radial-gradient(circle, rgba(129, 140, 248, 0.60), transparent 70%);
+  animation: edubridge-orb-float 11s ease-in-out infinite;
+}
+
+.edubridge-auth-brand::after {
+  width: 90%;
+  height: 90%;
+  left: -40%;
+  bottom: -48%;
+  background: radial-gradient(circle, rgba(34, 211, 238, 0.34), transparent 70%);
+  animation: edubridge-light-sweep 17s ease-in-out infinite alternate;
 }
 
 .edubridge-auth-brand > * {
@@ -156,14 +195,14 @@ body::after {
 }
 
 .edubridge-glass-panel {
-  border-color: rgba(255, 255, 255, 0.76) !important;
-  background: rgba(255, 255, 255, 0.9) !important;
-  box-shadow: 0 24px 70px rgba(54, 61, 120, 0.12), 0 3px 12px rgba(54, 61, 120, 0.06);
-  backdrop-filter: blur(18px);
+  border-color: rgba(255, 255, 255, 0.78) !important;
+  background: rgba(255, 255, 255, 0.88) !important;
+  box-shadow: 0 24px 70px rgba(54, 61, 120, 0.14), 0 3px 12px rgba(54, 61, 120, 0.07);
+  backdrop-filter: blur(20px);
 }
 
 .edubridge-page-enter {
-  animation: edubridge-fade-rise 480ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  animation: edubridge-fade-rise 520ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
 }
 
 main button:not(:disabled),
@@ -185,7 +224,7 @@ main button:not(:disabled):active {
 main input:focus,
 main textarea:focus,
 main select:focus {
-  box-shadow: 0 0 0 4px rgba(99, 102, 241, 0.11);
+  box-shadow: 0 0 0 4px rgba(99, 102, 241, 0.12);
 }
 
 main .rounded-2xl.border,
@@ -195,8 +234,8 @@ main .rounded-3xl.border {
 
 main .rounded-2xl.border:hover,
 main .rounded-3xl.border:hover {
-  border-color: rgba(129, 140, 248, 0.42);
-  box-shadow: 0 12px 30px rgba(56, 65, 130, 0.08);
+  border-color: rgba(129, 140, 248, 0.44);
+  box-shadow: 0 12px 30px rgba(56, 65, 130, 0.09);
 }
 
 @media (prefers-reduced-motion: reduce) {

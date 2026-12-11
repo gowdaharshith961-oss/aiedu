@@ -33,7 +33,18 @@ export async function POST(request: NextRequest) {
     const profileRef = db.collection("users").doc(uid);
     const profileSnapshot = await profileRef.get();
     const profile = profileSnapshot.data();
-    await profileRef.set({ lastActiveAt: FieldValue.serverTimestamp() }, { merge: true });
+    const displayName = typeof profile?.displayName === "string" && profile.displayName.trim()
+      ? profile.displayName.trim()
+      : username;
+    // Existing accounts are migrated automatically: no profile/contact form is required.
+    await profileRef.set({
+      uid,
+      username,
+      displayName,
+      role: "student",
+      profileComplete: true,
+      lastActiveAt: FieldValue.serverTimestamp(),
+    }, { merge: true });
     await db.collection("activityEvents").add({
       uid,
       username,
@@ -43,7 +54,7 @@ export async function POST(request: NextRequest) {
     });
 
     const customToken = await auth.createCustomToken(uid, { role: "student", username });
-    return NextResponse.json({ customToken, needsProfile: profile?.profileComplete !== true }, { headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json({ customToken, needsProfile: false }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "Could not sign in." }, { status: 503 });
   }

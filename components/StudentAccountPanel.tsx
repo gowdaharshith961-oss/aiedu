@@ -9,8 +9,8 @@ import { firebaseAuth, isFirebaseConfigured } from "../lib/firebase-client";
 type StudentProfile = {
   username: string;
   displayName: string;
-  email: string;
-  phone: string;
+
+
   profileComplete: boolean;
 };
 type QuizAttempt = { id: string; subject: string; score: number; total: number; percentage: number; createdAt?: string | null };
@@ -21,9 +21,9 @@ export default function StudentAccountPanel() {
   const [mode, setMode] = useState<"register" | "login">("register");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [displayName, setDisplayName] = useState("");
-  const [email, setEmail] = useState("");
-  const [phone, setPhone] = useState("");
+
+
+
   const [busy, setBusy] = useState(false);
   const [loadingProfile, setLoadingProfile] = useState(true);
   const [error, setError] = useState("");
@@ -41,9 +41,9 @@ export default function StudentAccountPanel() {
     if (profileResponse.ok) {
       const profileData = await profileResponse.json();
       setProfile(profileData.profile ?? null);
-      setDisplayName(profileData.profile?.displayName ?? "");
-      setEmail(profileData.profile?.email ?? "");
-      setPhone(profileData.profile?.phone ?? "");
+
+
+
     }
     if (progressResponse.ok) {
       const progress = await progressResponse.json();
@@ -85,7 +85,7 @@ export default function StudentAccountPanel() {
       await signInWithCustomToken(firebaseAuth, data.customToken);
       setUsername(normalizedUsername);
       setPassword("");
-      if (!data.needsProfile) {
++
         window.location.replace("/");
         return;
       }
@@ -93,26 +93,6 @@ export default function StudentAccountPanel() {
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Unable to complete your account request.");
     } finally { setBusy(false); }
-  }
-
-  async function saveProfile(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!user) return;
-    setBusy(true); setError(""); setNotice("");
-    try {
-      const token = await user.getIdToken();
-      const response = await fetch("/api/profile", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ displayName, email, phone }),
-      });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error || "Could not save your profile.");
-      await loadStudentData(user);
-      setNotice("Your learner profile has been saved. Opening your learning space…");
-      window.location.replace("/");
-    } catch (caught) { setError(caught instanceof Error ? caught.message : "Could not save your profile."); }
-    finally { setBusy(false); }
   }
 
   async function logout() {
@@ -130,17 +110,17 @@ export default function StudentAccountPanel() {
   if (loadingProfile && user) return <main className="mx-auto max-w-2xl p-8 text-center text-sm text-slate-500"><LoaderCircle className="mx-auto mb-3 animate-spin"/> Loading your learner profile…</main>;
 
   return (
-    <main className="mx-auto max-w-4xl p-6 md:p-10">
+    <main className="edubridge-page-enter mx-auto max-w-4xl p-6 md:p-10">
       <Link href="/" className="mb-6 inline-flex items-center gap-2 text-sm font-semibold text-indigo-700"><ArrowLeft size={16}/> Back to learning</Link>
       <div className="grid gap-6 md:grid-cols-[0.9fr_1.1fr]">
-        <section className="rounded-3xl bg-indigo-700 p-7 text-white">
+        <section className="edubridge-auth-brand rounded-3xl bg-indigo-700 p-7 text-white">
           <div className="mb-5 flex h-12 w-12 items-center justify-center rounded-2xl bg-white/15"><UserRound size={25}/></div>
           <p className="text-xs font-bold uppercase tracking-widest text-indigo-200">EduBridge AI</p>
           <h1 className="mt-3 text-2xl font-extrabold">Your learning, saved wherever you go.</h1>
-          <p className="mt-3 text-sm leading-6 text-indigo-100">Create an account using only a username and password. Your name completes your learner profile. Email and phone are optional.</p>
-          {user && <div className="mt-6 rounded-2xl bg-white/10 p-4"><p className="text-xs text-indigo-100">Signed in as</p><p className="mt-1 font-semibold">{profile?.displayName || "Profile not completed"}</p><p className="mt-1 text-xs text-indigo-100">@{profile?.username || username}</p><button onClick={() => void logout()} disabled={busy} className="mt-4 inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2 text-xs font-bold text-indigo-700"><LogOut size={14}/> Sign out</button></div>}
+          <p className="mt-3 text-sm leading-6 text-indigo-100">Create an account or log in using only a username and password. No full name, email address, or phone number is required.</p>
+          {user && <div className="mt-6 rounded-2xl bg-white/10 p-4"><p className="text-xs text-indigo-100">Signed in as</p><p className="mt-1 font-semibold">{profile?.displayName || profile?.username || username}</p><p className="mt-1 text-xs text-indigo-100">@{profile?.username || username}</p><button onClick={() => void logout()} disabled={busy} className="mt-4 inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2 text-xs font-bold text-indigo-700"><LogOut size={14}/> Sign out</button></div>}
         </section>
-        <section className="rounded-3xl border border-slate-200 bg-white p-7 shadow-sm">
+        <section className="edubridge-glass-panel rounded-3xl border border-slate-200 bg-white p-7 shadow-sm">
           {!user ? (
             <>
               <div className="mb-5 flex rounded-xl bg-slate-100 p-1"><button type="button" onClick={() => { setMode("register"); setError(""); setNotice(""); }} className={`flex-1 rounded-lg py-2 text-sm font-bold ${mode === "register" ? "bg-white text-indigo-700 shadow-sm" : "text-slate-500"}`}>Create account</button><button type="button" onClick={() => { setMode("login"); setError(""); setNotice(""); }} className={`flex-1 rounded-lg py-2 text-sm font-bold ${mode === "login" ? "bg-white text-indigo-700 shadow-sm" : "text-slate-500"}`}>Log in</button></div>
@@ -153,19 +133,7 @@ export default function StudentAccountPanel() {
                 {notice && <p className="rounded-xl bg-emerald-50 p-3 text-xs leading-5 text-emerald-700">{notice}</p>}
                 <button type="submit" disabled={busy} className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 py-3 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-50">{busy ? <LoaderCircle size={17} className="animate-spin"/> : null}{busy ? "Please wait…" : mode === "register" ? "Create account" : "Log in"}</button>
               </form>
-              <p className="mt-4 text-[11px] leading-5 text-amber-700">Important: because email is optional, password recovery by email is not available. Keep your username and password safe.</p>
-            </>
-          ) : profile?.profileComplete !== true ? (
-            <>
-              <h2 className="text-xl font-extrabold text-slate-900">Complete your learner profile</h2>
-              <p className="mt-1 text-xs leading-5 text-slate-500">Your account is created. Add your name to finish setup. Email and phone are optional.</p>
-              <form onSubmit={saveProfile} className="mt-5 space-y-4">
-                <div><label className="mb-1 block text-xs font-semibold text-slate-600">Your name <span className="text-rose-600">*</span></label><input value={displayName} onChange={(event) => setDisplayName(event.target.value)} required minLength={2} maxLength={80} autoComplete="name" className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-indigo-400" placeholder="Enter your name"/></div>
-                <div><label className="mb-1 block text-xs font-semibold text-slate-600">Email address (optional)</label><input type="email" value={email} onChange={(event) => setEmail(event.target.value)} maxLength={254} autoComplete="email" className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-indigo-400" placeholder="you@example.com"/></div>
-                <div><label className="mb-1 block text-xs font-semibold text-slate-600">Phone number (optional)</label><input type="tel" value={phone} onChange={(event) => setPhone(event.target.value)} maxLength={24} autoComplete="tel" className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-indigo-400" placeholder="+91…"/></div>
-                {error && <p className="rounded-xl bg-rose-50 p-3 text-xs text-rose-700">{error}</p>}
-                <button type="submit" disabled={busy} className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 py-3 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-50">{busy ? <LoaderCircle size={17} className="animate-spin"/> : null}Save profile</button>
-              </form>
+              <p className="mt-4 text-[11px] leading-5 text-amber-700">Keep your username and password safe. Account recovery is not available without a recovery contact.</p>
             </>
           ) : (
             <>

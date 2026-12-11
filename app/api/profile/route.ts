@@ -9,16 +9,25 @@ export async function GET(request: NextRequest) {
     const { db } = getFirebaseAdmin();
     const snapshot = await db.collection("users").doc(decoded.uid).get();
     if (!snapshot.exists) return NextResponse.json({ error: "Student profile not found." }, { status: 404 });
-    const profile = snapshot.data()!;
+    const storedProfile = snapshot.data()!;
+    const username = typeof storedProfile.username === "string" ? storedProfile.username : "learner";
+    const displayName = typeof storedProfile.displayName === "string" && storedProfile.displayName.trim()
+      ? storedProfile.displayName.trim()
+      : username;
+    if (storedProfile.profileComplete !== true || storedProfile.displayName !== displayName) {
+      await db.collection("users").doc(decoded.uid).set({
+        displayName,
+        profileComplete: true,
+        lastActiveAt: FieldValue.serverTimestamp(),
+      }, { merge: true });
+    }
     return NextResponse.json({
       profile: {
         uid: decoded.uid,
-        username: profile.username ?? "",
-        displayName: profile.displayName ?? "",
-        email: profile.email ?? "",
-        phone: profile.phone ?? "",
-        profileComplete: profile.profileComplete === true,
-        completedLessonIds: Array.isArray(profile.completedLessonIds) ? profile.completedLessonIds : [],
+        username,
+        displayName,
+        profileComplete: true,
+        completedLessonIds: Array.isArray(storedProfile.completedLessonIds) ? storedProfile.completedLessonIds : [],
       },
     }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {

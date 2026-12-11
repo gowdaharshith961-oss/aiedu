@@ -38,11 +38,11 @@ export async function POST(request: NextRequest) {
       transaction.create(db.collection("users").doc(uid), {
         uid,
         username,
-        displayName: "",
+        displayName: username,
         email: null,
         phone: null,
         role: "student",
-        profileComplete: false,
+        profileComplete: true,
         completedLessonIds: [],
         createdAt: FieldValue.serverTimestamp(),
         lastActiveAt: FieldValue.serverTimestamp(),
@@ -57,7 +57,7 @@ export async function POST(request: NextRequest) {
       createdAt: FieldValue.serverTimestamp(),
     });
 
-    return NextResponse.json({ customToken, needsProfile: true }, { status: 201, headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json({ customToken, needsProfile: false }, { status: 201, headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     if (error instanceof Error && error.message === "USERNAME_TAKEN") {
       return NextResponse.json({ error: "That username is already taken. Try another one." }, { status: 409 });

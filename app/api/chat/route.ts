@@ -1,23 +1,26 @@
+import { randomUUID } from "node:crypto";
+import { GoogleGenAI, ThinkingLevel, type GenerateContentConfig, type GenerateContentResponse } from "@google/genai";
 import { FieldValue } from "firebase-admin/firestore";
 import { NextRequest, NextResponse } from "next/server";
 import { getFirebaseAdmin } from "../../../lib/firebase-admin";
 import { getStudentFromRequest } from "../../../lib/student-token";
+import { consumeRateLimits } from "../../../lib/rate-limit";
+import { categorizeGeminiFailure, extractGeminiProviderDiagnostic, getGeminiFailureResponse, type GeminiFailure, type GeminiProviderDetail } from "../../../lib/gemini-errors";
+import { GEMINI_HTTP_TIMEOUT_MS } from "../../../lib/gemini-config";
+
+export const maxDuration = 30;
 
 type IncomingMessage = { role?: unknown; content?: unknown };
-type GeminiResponse = {
-  candidates?: Array<{ content?: { parts?: Array<{ text?: string }> }; finishReason?: string }>;
-  error?: { message?: string; status?: string; code?: number };
-};
+type ChatContent = { role: "user" | "model"; parts: Array<{ text: string }> };
+type ProviderFailure = GeminiFailure;
 
-type GeminiCall = {
-  response: Response;
-  result: GeminiResponse;
-};
+class EmptyGeminiResponseError extends Error {
+  status = 502;
+}
 
-const DEFAULT_MODEL = "gemini-3.8-flash";
-const FALLBACK_MODEL = "gemini-3.5-flash-lite";
-const FAILOVER_DELAY_MS = 700;
-const REQUEST_TIMEOUT_MS = 18_000;
+const DEFAULT_MODEL = "gemini-3.5-flash-lite";
+const FALLBACK_MODEL = "gemini-3.8-flash";
+const RETRYABLE_HTTP_STATUSES = [408, 429, 500, 502, 503, 504, 529];
 
 const SYSTEM_INSTRUCTION = `
 You are EduBridge AI, a friendly, patient educational tutor for school students,
@@ -34,200 +37,440 @@ Teaching rules:
 - Be honest when unsure. Do not invent textbook page references or claim to know the student's school syllabus.
 `;
 
-function errorResponse(message: string, status: number) {
-  return NextResponse.json(
-    { error: message },
-    { status, headers: { "Cache-Control": "no-store" } },
+function errorResponse(message: string, status: number, code: string, requestId: string, retryAfterSeconds?: number) {
+  const response = NextResponse.json(
+    { error: message, code, requestId },
+    { status, headers: { "Cache-Control": "no-store", "X-Request-ID": requestId } },
   );
+  if (retryAfterSeconds !== undefined) response.headers.set("Retry-After", String(retryAfterSeconds));
+  return response;
 }
 
-function wait(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function getProviderStatus(error: unknown): number | null {
+  if (!error || typeof error !== "object") return null;
+  const value = error as { status?: unknown; code?: unknown; message?: unknown };
+  if (typeof value.status === "number") return value.status;
+  if (typeof value.code === "number" && value.code >= 400) return value.code;
+  if (typeof value.message === "string") {
+    const match = value.message.match(/\b(400|401|403|404|408|429|500|502|503|504|529)\b/);
+    if (match) return Number(match[1]);
+  }
+  return null;
 }
 
-async function callGemini(
-  model: string,
-  apiKey: string,
-  messages: Array<{ role: string; parts: Array<{ text: string }> }>,
-  language: string,
-  subject: string,
-): Promise<GeminiCall> {
-  const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": apiKey,
+function getProviderCode(error: unknown): string | number | null {
+  if (!error || typeof error !== "object") return null;
+  const code = (error as { code?: unknown }).code;
+  if (typeof code === "number" && Number.isFinite(code)) return code;
+  if (typeof code === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(code)) return code;
+  return null;
+}
+
+function logRequestFailure(details: {
+  requestId: string;
+  stage: string;
+  httpStatus: number;
+  category: string;
+  requestStartedAt: number;
+  model?: string;
+  providerStatus?: number | null;
+  providerCode?: string | number | null;
+  providerErrorMessage?: string | null;
+  providerStatusText?: string | null;
+  providerDetails?: GeminiProviderDetail[];
+  errorName?: string | null;
+  timeToFirstTokenMs?: number | null;
+  generationMs?: number | null;
+}) {
+  console.error("EduBridge AI Tutor request failed.", {
+    requestId: details.requestId,
+    stage: details.stage,
+    httpStatus: details.httpStatus,
+    model: details.model ?? null,
+    category: details.category,
+    providerStatus: details.providerStatus ?? null,
+    providerCode: details.providerCode ?? null,
+    providerErrorMessage: details.providerErrorMessage ?? null,
+    providerStatusText: details.providerStatusText ?? null,
+    providerDetails: details.providerDetails ?? [],
+    errorName: details.errorName ?? null,
+    timeToFirstTokenMs: details.timeToFirstTokenMs ?? null,
+    generationMs: details.generationMs ?? null,
+    totalMs: Date.now() - details.requestStartedAt,
+  });
+}
+
+function logStageTiming(requestId: string, stage: string, startedAt: number, fields: Record<string, string | number | boolean | null> = {}) {
+  console.info("EduBridge AI Tutor stage completed.", {
+    requestId,
+    stage,
+    durationMs: Date.now() - startedAt,
+    ...fields,
+  });
+}
+
+function isRetryableFailure(error: unknown): boolean {
+  const status = getProviderStatus(error);
+  if (status !== null && RETRYABLE_HTTP_STATUSES.includes(status)) return true;
+  return error instanceof Error &&
+    ["TimeoutError", "AbortError", "TypeError"].includes(error.name);
+}
+
+function createGeminiClient(apiKey: string) {
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      timeout: GEMINI_HTTP_TIMEOUT_MS,
+      retryOptions: {
+        attempts: 1,
       },
-      body: JSON.stringify({
-        systemInstruction: {
-          parts: [{ text: `${SYSTEM_INSTRUCTION}\nAnswer in ${language}. The learner selected ${subject} as the study subject. Keep explanations and examples relevant to this subject. If the question is outside this subject, politely guide the learner back to it.` }],
-        },
-        contents: messages,
-        generationConfig: {
-          temperature: 0.4,
-          maxOutputTokens: 800,
-        },
-      }),
-      cache: "no-store",
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     },
-  );
+  });
+}
 
-  const result = (await response.json().catch(() => ({}))) as GeminiResponse;
-  return { response, result };
+function thinkingLevelForModel(model: string) {
+  if (model === DEFAULT_MODEL) return ThinkingLevel.MINIMAL;
+  if (model === FALLBACK_MODEL) return ThinkingLevel.LOW;
+  return undefined;
+}
+
+function streamEvent(controller: ReadableStreamDefaultController<Uint8Array>, event: object) {
+  controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`));
 }
 
 export async function POST(request: NextRequest) {
+  const requestId = randomUUID();
+  const requestStartedAt = Date.now();
+  const reject = (stage: string, message: string, status: number, code: string) => {
+    logRequestFailure({ requestId, stage, httpStatus: status, category: code.toLowerCase(), requestStartedAt });
+    return errorResponse(message, status, code, requestId);
+  };
+
   let student: Awaited<ReturnType<typeof getStudentFromRequest>>;
-  try { student = await getStudentFromRequest(request); }
-  catch { return errorResponse("Please log in to use the AI Tutor so your learning record can be saved.", 401); }
-
+  const authenticationStartedAt = Date.now();
   try {
-    const { db } = getFirebaseAdmin();
-    const profile = await db.collection("users").doc(student.uid).get();
-    if (!profile.exists || profile.data()?.profileComplete !== true) {
-      return errorResponse("Complete your learner profile before using the AI Tutor.", 403);
-    }
+    student = await getStudentFromRequest(request);
+    logStageTiming(requestId, "authentication", authenticationStartedAt, { outcome: "success" });
   } catch (error) {
-    console.error("Could not verify the student profile before AI Tutor access:", error);
-    return errorResponse("Could not verify your learner profile. Please try again.", 503);
-  }
-
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) {
-    return errorResponse(
-      "Gemini is not configured. Add GEMINI_API_KEY to the server environment variables and redeploy.",
-      503,
+    logStageTiming(requestId, "authentication", authenticationStartedAt, { outcome: "failure" });
+    const configurationFailure = error instanceof Error && error.message.includes("Firebase server credentials");
+    return reject(
+      "student_authentication",
+      configurationFailure
+        ? "Student authentication is temporarily unavailable. Please try again later."
+        : "Please log in to use the AI Tutor.",
+      configurationFailure ? 503 : 401,
+      configurationFailure ? "FIREBASE_AUTH_UNAVAILABLE" : "STUDENT_AUTH_REQUIRED",
     );
   }
 
-  let body: { messages?: unknown; language?: unknown; subject?: unknown };
-  try {
-    body = await request.json();
-  } catch {
-    return errorResponse("The chat request was not valid JSON. Please refresh and try again.", 400);
-  }
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) return reject("gemini_configuration", "The tutor is temporarily unavailable. Please try again later.", 503, "GEMINI_NOT_CONFIGURED");
 
+  const conversationPreparationStartedAt = Date.now();
+  let parsedBody: unknown;
+  try {
+    parsedBody = await request.json();
+  } catch {
+    return reject("request_parsing", "The chat request was not valid. Please try again.", 400, "INVALID_REQUEST_JSON");
+  }
+  if (!parsedBody || typeof parsedBody !== "object" || Array.isArray(parsedBody)) {
+    return reject("request_parsing", "The chat request was not valid. Please try again.", 400, "INVALID_REQUEST_BODY");
+  }
+  const body = parsedBody as { messages?: unknown; language?: unknown; subject?: unknown };
   const input = Array.isArray(body.messages) ? body.messages : [];
-  const messages = input
+  const messages: ChatContent[] = input
     .filter((item): item is IncomingMessage => Boolean(item) && typeof item === "object")
     .filter((item) => (item.role === "user" || item.role === "assistant") && typeof item.content === "string")
-    .map((item) => ({
+    .map<ChatContent>((item) => ({
       role: item.role === "assistant" ? "model" : "user",
       parts: [{ text: String(item.content).trim().slice(0, 2500) }],
     }))
     .filter((item) => item.parts[0].text.length > 0)
     .slice(-10);
 
-  // Gemini conversation contents must begin with a user turn.
   while (messages.length && messages[0].role !== "user") messages.shift();
   if (!messages.length || messages[messages.length - 1].role !== "user") {
-    return errorResponse("Please type a question before sending it to your tutor.", 400);
+    return reject("request_validation", "Please type a question before sending it to your tutor.", 400, "QUESTION_REQUIRED");
   }
+  logStageTiming(requestId, "conversation_preparation", conversationPreparationStartedAt, {
+    messageCount: messages.length,
+    characterCount: messages.reduce((total, message) => total + message.parts[0].text.length, 0),
+  });
 
-  const language = ["English", "ಕನ್ನಡ", "हिन्दी"].includes(String(body.language))
+  const language = ["English", "à²•à²¨à³à²¨à²¡", "à¤¹à¤¿à¤¨à¥à¤¦à¥€"].includes(String(body.language))
     ? String(body.language)
     : "English";
-  const subject = ["math", "science", "english", "general"].includes(String(body.subject)) ? String(body.subject) : "general";
-  const model = (process.env.GEMINI_MODEL || DEFAULT_MODEL).trim();
-  if (!/^gemini-[A-Za-z0-9._-]+$/.test(model)) {
-    return errorResponse("GEMINI_MODEL is not a valid Gemini model name.", 500);
+  const subject = ["math", "science", "english", "general"].includes(String(body.subject))
+    ? String(body.subject)
+    : "general";
+  const primaryModel = (process.env.GEMINI_MODEL || DEFAULT_MODEL).trim();
+  const fallbackModel = (process.env.GEMINI_FALLBACK_MODEL || FALLBACK_MODEL).trim();
+  if (!/^gemini-[A-Za-z0-9._-]+$/.test(primaryModel) || !/^gemini-[A-Za-z0-9._-]+$/.test(fallbackModel)) {
+    return reject("gemini_configuration", "The tutor is temporarily unavailable. Please try again later.", 503, "GEMINI_MODEL_CONFIGURATION_INVALID");
   }
 
-  const modelsToTry = model === FALLBACK_MODEL ? [model] : [model, FALLBACK_MODEL];
-
+  let db: ReturnType<typeof getFirebaseAdmin>["db"];
   try {
-    let selectedCall: GeminiCall | null = null;
-    let selectedModel = model;
-
-    for (const candidateModel of modelsToTry) {
-      selectedModel = candidateModel;
-      const call = await callGemini(candidateModel, apiKey, messages, language, subject);
-      selectedCall = call;
-
-      if (call.response.ok) break;
-
-      const isTemporaryServerError = call.response.status >= 500;
-      const hasAnotherModel = candidateModel !== modelsToTry[modelsToTry.length - 1];
-
-      console.error(
-        "Gemini API request failed:",
-        candidateModel,
-        call.response.status,
-        call.result.error?.status || "",
-        call.result.error?.message || "No provider details returned.",
-      );
-
-      // Only fall back for temporary Google-side server errors. A 401/403,
-      // 404, or 429 should be fixed at the API key, model-access, or quota level.
-      if (isTemporaryServerError && hasAnotherModel) {
-        console.warn(`Gemini is temporarily unavailable; switching to fallback model ${FALLBACK_MODEL}.`);
-        await wait(FAILOVER_DELAY_MS);
-        continue;
-      }
-      break;
+    const firebase = getFirebaseAdmin();
+    db = firebase.db;
+    const profileLookupStartedAt = Date.now();
+    const profile = await db.collection("users").doc(student.uid).get();
+    logStageTiming(requestId, "student_profile_lookup", profileLookupStartedAt, { outcome: profile.exists ? "found" : "missing" });
+    if (!profile.exists || profile.data()?.profileComplete !== true) {
+      return reject("profile_authorization", "Complete your learner profile before using the AI Tutor.", 403, "STUDENT_PROFILE_INCOMPLETE");
     }
-
-    if (!selectedCall) {
-      return errorResponse("Gemini did not return a response. Please try again.", 502);
+    const rateLimitStartedAt = Date.now();
+    const limit = await consumeRateLimits(db, "ai-chat", student.uid, [
+      { key: "minute", limit: 10, windowMs: 60_000 },
+      { key: "hour", limit: 50, windowMs: 60 * 60_000 },
+      { key: "day", limit: 150, windowMs: 24 * 60 * 60_000 },
+    ]);
+    logStageTiming(requestId, "rate_limiter", rateLimitStartedAt, { outcome: limit.allowed ? "allowed" : "denied" });
+    if (!limit.allowed) {
+      const message = limit.key === "minute"
+        ? "You've reached the short-term AI Tutor limit. Please wait a moment and try again."
+        : limit.key === "hour"
+          ? "You've reached the hourly AI Tutor limit. Please try again later."
+          : "You've reached the daily AI Tutor limit. Please come back later.";
+      logRequestFailure({ requestId, stage: "rate_limiting", httpStatus: 429, category: "student_rate_limited", requestStartedAt });
+      return errorResponse(message, 429, "STUDENT_RATE_LIMITED", requestId, limit.limit.retryAfterSeconds);
     }
-
-    const { response: googleResponse, result } = selectedCall;
-
-    if (!googleResponse.ok) {
-      const providerMessage = result.error?.message || "No error details were returned by Google.";
-      const providerStatus = result.error?.status || "";
-      const modelLabel = selectedModel;
-
-      if (googleResponse.status === 400) {
-        return errorResponse(`Gemini could not process this request. Check the conversation and model configuration. Details: ${providerMessage}`, 400);
-      }
-      if (googleResponse.status === 401 || googleResponse.status === 403) {
-        return errorResponse(`Google rejected this API key or project access. Check that this key belongs to a Gemini API-enabled AI Studio project and that the project has access to ${modelLabel}. Details: ${providerMessage}`, googleResponse.status);
-      }
-      if (googleResponse.status === 404) {
-        return errorResponse(`The Gemini model '${modelLabel}' was not found or is unavailable to this project. Check the model name and project access. Details: ${providerMessage}`, 404);
-      }
-      if (googleResponse.status === 429) {
-        return errorResponse(`The Gemini usage limit was reached. Check the AI Studio rate limits for this project and try again later. Details: ${providerMessage}`, 429);
-      }
-      if (googleResponse.status >= 500) {
-        return errorResponse(`Google's Gemini service is temporarily overloaded. EduBridge tried ${model} and the fallback model ${FALLBACK_MODEL}, but both were unavailable. Please try again shortly. Details: ${providerMessage}${providerStatus ? ` (${providerStatus})` : ""}`, 503);
-      }
-      return errorResponse(`Gemini request failed (${googleResponse.status}). Details: ${providerMessage}`, 502);
-    }
-
-    const reply = result.candidates?.[0]?.content?.parts
-      ?.map((part) => part.text || "")
-      .join("\n")
-      .trim();
-
-    if (!reply) {
-      const finishReason = result.candidates?.[0]?.finishReason;
-      return errorResponse(
-        finishReason === "SAFETY"
-          ? "Gemini could not answer that request because it triggered a safety restriction. Try asking it in a different way."
-          : "Gemini returned an empty answer. Please ask your question again.",
-        502,
-      );
-    }
-
-    try {
-      const { db } = getFirebaseAdmin();
-      await Promise.all([
-        db.collection("activityEvents").add({ uid: student.uid, type: "ai_question", subject, createdAt: FieldValue.serverTimestamp() }),
-        db.collection("users").doc(student.uid).set({ lastActiveAt: FieldValue.serverTimestamp() }, { merge: true }),
-      ]);
-    } catch (trackingError) { console.error("Could not record AI Tutor activity:", trackingError); }
-
-    return NextResponse.json({ reply }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
-    console.error("EduBridge chat route error:", error);
-    if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
-      return errorResponse("The AI tutor took too long to respond. Please try again.", 504);
-    }
-    return errorResponse("The AI tutor could not connect to Gemini. Check Vercel function logs for details.", 502);
+    const category = error instanceof Error && error.message.includes("Firebase server credentials")
+      ? "firebase_configuration"
+      : "firestore_access";
+    return reject("profile_or_rate_limit_store", "The tutor could not verify your learner account. Please try again later.", 503, category === "firebase_configuration" ? "FIREBASE_NOT_CONFIGURED" : "LEARNER_VERIFICATION_UNAVAILABLE");
   }
+
+  let activeGenerator: AsyncGenerator<GenerateContentResponse> | null = null;
+  let activeAbortController: AbortController | null = null;
+  let cancelled = false;
+  const generationStartedAt = Date.now();
+  let activeModel: string | null = null;
+  let activeModelStartedAt: number | null = null;
+  let activeFirstTokenAt: number | null = null;
+  const responseStream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const failures: ProviderFailure[] = [];
+      const modelsToTry = [...new Set([primaryModel, fallbackModel])];
+      let selectedModel = "";
+      let reply = "";
+
+      for (const [modelIndex, model] of modelsToTry.entries()) {
+        if (cancelled) return;
+        const startedAt = Date.now();
+        activeModel = model;
+        activeModelStartedAt = startedAt;
+        activeFirstTokenAt = null;
+        let modelReply = "";
+        try {
+          const client = createGeminiClient(apiKey);
+          activeAbortController = new AbortController();
+          const thinkingLevel = thinkingLevelForModel(model);
+          const systemInstruction = `${SYSTEM_INSTRUCTION}\nAnswer in ${language}. The learner selected ${subject} as the study subject. Keep explanations and examples relevant to this subject. If the question is outside this subject, politely guide the learner back to it.`;
+          const generationConfig: GenerateContentConfig = {
+            abortSignal: activeAbortController.signal,
+            systemInstruction,
+            maxOutputTokens: 800,
+            ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}),
+          };
+          const generationRequest = {
+            model,
+            contents: messages,
+            config: generationConfig,
+          };
+          console.info("EduBridge AI Tutor Gemini request shape.", {
+            requestId,
+            stage: "gemini_request_validation",
+            model,
+            contentCount: messages.length,
+            contentRoles: messages.map((message) => message.role),
+            partCounts: messages.map((message) => message.parts.length),
+            textLengths: messages.map((message) => message.parts.map((part) => part.text.length)),
+            configKeys: Object.keys(generationConfig),
+            systemInstructionType: typeof generationConfig.systemInstruction,
+            systemInstructionLength: systemInstruction.length,
+            maxOutputTokens: generationConfig.maxOutputTokens,
+            thinkingLevel: generationConfig.thinkingConfig?.thinkingLevel ?? null,
+            thinkingBudget: generationConfig.thinkingConfig?.thinkingBudget ?? null,
+            temperature: generationConfig.temperature ?? null,
+            topP: generationConfig.topP ?? null,
+            topK: generationConfig.topK ?? null,
+            presencePenalty: generationConfig.presencePenalty ?? null,
+            frequencyPenalty: generationConfig.frequencyPenalty ?? null,
+            abortSignalProvided: Boolean(generationConfig.abortSignal),
+          });
+          activeGenerator = await client.models.generateContentStream(generationRequest);
+          if (cancelled) {
+            await activeGenerator.return(undefined);
+            return;
+          }
+
+          for await (const chunk of activeGenerator) {
+            if (cancelled) return;
+            const text = chunk.text ?? "";
+            if (!text) continue;
+            if (activeFirstTokenAt === null) activeFirstTokenAt = Date.now();
+            modelReply += text;
+            streamEvent(controller, { type: "text", text });
+          }
+          activeGenerator = null;
+          activeAbortController = null;
+
+          if (!modelReply.trim()) throw new EmptyGeminiResponseError("Gemini returned an empty answer.");
+          reply = modelReply.trim();
+          selectedModel = model;
+          console.info("EduBridge AI Tutor generation succeeded.", {
+            requestId,
+            stage: "gemini_generation",
+            httpStatus: 200,
+            model,
+            category: "success",
+            providerStatus: null,
+            providerCode: null,
+            timeToFirstTokenMs: activeFirstTokenAt === null ? null : activeFirstTokenAt - startedAt,
+            generationMs: Date.now() - startedAt,
+            totalMs: Date.now() - requestStartedAt,
+            usedFallback: model !== primaryModel,
+          });
+          break;
+        } catch (error) {
+          if (cancelled) return;
+          const providerDiagnostic = extractGeminiProviderDiagnostic(error, [
+            apiKey,
+            request.headers.get("authorization") ?? "",
+            process.env.FIREBASE_SERVICE_ACCOUNT_KEY ?? "",
+            process.env.ADMIN_SESSION_SECRET ?? "",
+            SYSTEM_INSTRUCTION,
+            ...messages.flatMap((message) => message.parts.map((part) => part.text)),
+          ]);
+          const providerStatus = providerDiagnostic.status ?? getProviderStatus(error);
+          const category = error instanceof EmptyGeminiResponseError
+            ? "empty_response"
+            : categorizeGeminiFailure(error, providerStatus);
+          const failure: ProviderFailure = {
+            model,
+            status: providerStatus,
+            providerCode: providerDiagnostic.code ?? getProviderCode(error),
+            providerErrorMessage: providerDiagnostic.message,
+            providerStatusText: providerDiagnostic.statusText,
+            providerDetails: providerDiagnostic.details,
+            name: error instanceof Error ? error.name : "UnknownError",
+            category,
+            timeToFirstTokenMs: activeFirstTokenAt === null ? null : activeFirstTokenAt - startedAt,
+            generationMs: Date.now() - startedAt,
+          };
+          failures.push(failure);
+          logRequestFailure({
+            requestId,
+            stage: "gemini_stream",
+            httpStatus: 200,
+            category: failure.category,
+            requestStartedAt,
+            model: failure.model,
+            providerStatus: failure.status,
+            providerCode: failure.providerCode,
+            providerErrorMessage: failure.providerErrorMessage,
+            providerStatusText: failure.providerStatusText,
+            providerDetails: failure.providerDetails,
+            errorName: failure.name,
+            timeToFirstTokenMs: failure.timeToFirstTokenMs,
+            generationMs: failure.generationMs,
+          });
+          activeGenerator = null;
+          activeAbortController = null;
+          if (modelReply.length > 0 && modelIndex < modelsToTry.length - 1) {
+            streamEvent(controller, { type: "reset", reason: "fallback" });
+            continue;
+          }
+          if (!isRetryableFailure(error) && failure.status !== 404) break;
+        }
+      }
+
+      if (cancelled) return;
+      if (!reply) {
+        const failure = getGeminiFailureResponse(failures);
+        logRequestFailure({
+          requestId,
+          stage: "gemini_generation",
+          httpStatus: 200,
+          category: failure.code.toLowerCase(),
+          requestStartedAt,
+          model: activeModel ?? undefined,
+          providerStatus: failures.at(-1)?.status,
+          providerCode: failures.at(-1)?.providerCode,
+          providerErrorMessage: failures.at(-1)?.providerErrorMessage,
+          providerStatusText: failures.at(-1)?.providerStatusText,
+          providerDetails: failures.at(-1)?.providerDetails,
+          errorName: failures.at(-1)?.name,
+          timeToFirstTokenMs: activeFirstTokenAt === null || activeModelStartedAt === null
+            ? null
+            : activeFirstTokenAt - activeModelStartedAt,
+          generationMs: Date.now() - generationStartedAt,
+        });
+        streamEvent(controller, { type: "error", code: failure.code, error: failure.message, requestId });
+        controller.close();
+        return;
+      }
+
+      const activityTrackingStartedAt = Date.now();
+      try {
+        await Promise.all([
+          db.collection("activityEvents").add({
+            uid: student.uid,
+            type: "ai_question",
+            subject,
+            createdAt: FieldValue.serverTimestamp(),
+          }),
+          db.collection("users").doc(student.uid).set(
+            { lastActiveAt: FieldValue.serverTimestamp() },
+            { merge: true },
+          ),
+        ]);
+        logStageTiming(requestId, "firestore_activity_tracking", activityTrackingStartedAt, { outcome: "success" });
+      } catch (trackingError) {
+        console.error("Could not record AI Tutor activity.", {
+          requestId,
+          stage: "activity_tracking",
+          category: "firestore_write_failed",
+          errorName: trackingError instanceof Error ? trackingError.name : "UnknownError",
+          durationMs: Date.now() - activityTrackingStartedAt,
+          totalMs: Date.now() - requestStartedAt,
+        });
+      }
+      logStageTiming(requestId, "request_complete", requestStartedAt, { model: selectedModel });
+      streamEvent(controller, { type: "done", model: selectedModel });
+      controller.close();
+    },
+    async cancel() {
+      cancelled = true;
+      console.info("EduBridge AI Tutor stream cancelled.", {
+        requestId,
+        stage: "client_stream",
+        httpStatus: 499,
+        model: activeModel,
+        category: "client_cancelled",
+        providerStatus: null,
+        providerCode: null,
+        timeToFirstTokenMs: activeFirstTokenAt === null || activeModelStartedAt === null
+          ? null
+          : activeFirstTokenAt - activeModelStartedAt,
+        generationMs: Date.now() - generationStartedAt,
+        totalMs: Date.now() - requestStartedAt,
+      });
+      activeAbortController?.abort();
+      await activeGenerator?.return(undefined);
+    },
+  });
+
+  return new Response(responseStream, {
+    headers: {
+      "Cache-Control": "no-store, no-transform",
+      "Content-Type": "text/event-stream; charset=utf-8",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
+      "X-Request-ID": requestId,
+    },
+  });
 }

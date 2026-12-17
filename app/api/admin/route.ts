@@ -1,5 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
+import { getFirebaseAdmin } from "../../../lib/firebase-admin";
+import { consumeRateLimit, getRequestIdentifier, rateLimitResponse } from "../../../lib/rate-limit";
 
 const COOKIE_NAME = "edubridge_admin_session";
 const SESSION_SECONDS = 60 * 60 * 8;
@@ -41,6 +43,14 @@ export async function POST(request: NextRequest) {
   const secret = process.env.ADMIN_SESSION_SECRET;
   if (!expectedPassword?.trim() || !secret?.trim()) {
     return NextResponse.json({ error: "Admin access is not configured." }, { status: 503, headers: { "Cache-Control": "no-store" } });
+  }
+
+  try {
+    const adminLoginLimit = await consumeRateLimit(getFirebaseAdmin().db, "admin-login-ip", getRequestIdentifier(request), 6, 15 * 60_000);
+    if (!adminLoginLimit.allowed) return rateLimitResponse(adminLoginLimit, "Too many administrator sign-in attempts. Please wait before trying again.");
+  } catch (error) {
+    console.error("Could not apply administrator login rate limit:", error);
+    return NextResponse.json({ error: "Administrator sign-in is temporarily unavailable." }, { status: 503, headers: { "Cache-Control": "no-store" } });
   }
 
   const body = await request.json().catch(() => ({}));

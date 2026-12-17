@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getFirebaseAdmin } from "../../../lib/firebase-admin";
 import { getStudentFromRequest } from "../../../lib/student-token";
 import { QUIZ_BANK } from "../../../lib/quiz-bank";
+import { consumeRateLimit, rateLimitResponse } from "../../../lib/rate-limit";
 
 export async function GET(request: NextRequest) {
   try {
@@ -55,6 +56,8 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const decoded = await getStudentFromRequest(request);
+    const writeLimit = await consumeRateLimit(getFirebaseAdmin().db, "student-progress-write", decoded.uid, 60, 60_000);
+    if (!writeLimit.allowed) return rateLimitResponse(writeLimit, "You're saving learning activity too quickly. Wait a moment and try again.");
     const body = await request.json().catch(() => ({}));
     const { db } = getFirebaseAdmin();
     const userRef = db.collection("users").doc(decoded.uid);
@@ -84,8 +87,8 @@ export async function POST(request: NextRequest) {
     }
 
     if (body.action === "quiz-attempt") {
-      const subject = String(body.subject);
-      if (!(subject in QUIZ_BANK)) {
+      const subject = typeof body.subject === "string" ? body.subject : "";
+      if (!Object.prototype.hasOwnProperty.call(QUIZ_BANK, subject)) {
         return NextResponse.json({ error: "Choose Mathematics, Science or English before submitting the quiz." }, { status: 400 });
       }
       const responses = Array.isArray(body.responses) ? body.responses : [];

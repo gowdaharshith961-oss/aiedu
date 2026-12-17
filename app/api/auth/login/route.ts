@@ -2,6 +2,7 @@ import { FieldValue } from "firebase-admin/firestore";
 import { NextRequest, NextResponse } from "next/server";
 import { getFirebaseAdmin } from "../../../../lib/firebase-admin";
 import { normalizeUsername, verifyPassword } from "../../../../lib/password-auth";
+import { consumeRateLimit, getRequestIdentifier, rateLimitResponse } from "../../../../lib/rate-limit";
 
 export async function POST(request: NextRequest) {
   try {
@@ -13,6 +14,11 @@ export async function POST(request: NextRequest) {
     }
 
     const { auth, db } = getFirebaseAdmin();
+    const requester = getRequestIdentifier(request);
+    const ipLimit = await consumeRateLimit(db, "student-login-ip", requester, 100, 15 * 60_000);
+    if (!ipLimit.allowed) return rateLimitResponse(ipLimit, "Too many sign-in attempts from this network. Please wait and try again.");
+    const usernameLimit = await consumeRateLimit(db, "student-login-username", username, 10, 15 * 60_000);
+    if (!usernameLimit.allowed) return rateLimitResponse(usernameLimit, "Too many sign-in attempts for this username. Please wait and try again.");
     const mapping = await db.collection("usernames").doc(username).get();
     const uid = mapping.data()?.uid;
     if (typeof uid !== "string") {

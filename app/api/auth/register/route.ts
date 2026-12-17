@@ -3,6 +3,7 @@ import { FieldValue } from "firebase-admin/firestore";
 import { NextRequest, NextResponse } from "next/server";
 import { getFirebaseAdmin } from "../../../../lib/firebase-admin";
 import { hashPassword, isValidUsername, normalizeUsername } from "../../../../lib/password-auth";
+import { consumeRateLimit, getRequestIdentifier, rateLimitResponse } from "../../../../lib/rate-limit";
 
 export async function POST(request: NextRequest) {
   try {
@@ -18,6 +19,8 @@ export async function POST(request: NextRequest) {
     }
 
     const { auth, db } = getFirebaseAdmin();
+    const registrationLimit = await consumeRateLimit(db, "student-register-ip", getRequestIdentifier(request), 30, 60 * 60_000);
+    if (!registrationLimit.allowed) return rateLimitResponse(registrationLimit, "Too many new accounts have been created from this network. Please try again later.");
     const uid = randomUUID();
     const { salt, hash } = await hashPassword(password);
     // Custom auth lets students use a username without inventing or requiring an email address.

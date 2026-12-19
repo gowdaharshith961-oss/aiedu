@@ -2,26 +2,31 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { getIdToken, onAuthStateChanged, type User } from "firebase/auth";
 import { firebaseAuth } from "../lib/firebase-client";
 import AITutorPanel from "../components/AITutorPanel";
+import LearningExperience from "../components/LearningExperience";
+import GlobalSearch, { type SearchDestination } from "../components/GlobalSearch";
+import AppNavigation, { type WorkspacePage } from "../components/AppNavigation";
+import OverviewDashboard from "../components/OverviewDashboard";
+import { STARTER_COURSES, normalizePublishedCourse } from "../lib/learning-catalog";
 import AdminAnalyticsPanel from "../components/AdminAnalyticsPanel";
 import AdminHealthPanel from "../components/AdminHealthPanel";
 import StudentAchievementsPanel from "../components/StudentAchievementsPanel";
 import StudentAccountPanel from "../components/StudentAccountPanel";
 import { QUIZ_BANK, drawQuizRound } from "../lib/quiz-bank";
 import {
-  Home, BookOpen, Bot, ClipboardList, Trophy, Settings, Search, ArrowRight,
-  Play, Clock3, Flame, Target, Users, Globe2, Menu, X, Send, Sparkles,
-  CheckCircle2, GraduationCap, Lightbulb, MessageCircle, BookMarked,
-  UserRound, LoaderCircle, RotateCcw, ChevronLeft, Check, LockKeyhole,
-  Languages, Award, BookOpenCheck, ShieldCheck, Plus, Trash2, LogOut,
-  LayoutDashboard, Save, AlertCircle, ChevronRight,
+  Home, BookOpen, Bot, ClipboardList, Trophy, Settings, Flame, Target,
+  Globe2, Menu, X, Sparkles, CheckCircle2, GraduationCap, Lightbulb,
+  BookMarked, UserRound, LoaderCircle, LockKeyhole, Languages, Award,
+  ShieldCheck, Plus, Trash2, LogOut, Save, AlertCircle,
 } from "lucide-react";
 
 type Language = "English" | "ಕನ್ನಡ" | "हिन्दी";
 type PageName = "Overview" | "My Learning" | "AI Tutor" | "Practice & Quizzes" | "Achievements" | "Settings" | "Admin";
 type SubjectId = "math" | "science" | "english";
+type QuizQuestion = { id: string; question: string; options: string[]; answer: number; explanation: string };
 type Course = {
   id: string;
   subject: SubjectId | "custom";
@@ -35,8 +40,6 @@ type Course = {
   explanation: string;
   points: string[];
 };
-type ChatMessage = { role: "user" | "assistant"; content: string };
-type QuizQuestion = { id?: string; question: string; options: string[]; answer: number; explanation: string };
 
 const translations: Record<Language, Record<string, string>> = {
   English: {
@@ -96,60 +99,6 @@ const courseSets: Record<Language, Course[]> = {
   ],
 };
 
-const quizSets: Record<Language, Record<SubjectId, QuizQuestion[]>> = {
-  English: {
-    math: [
-      { question: "What is 6 × 7?", options: ["36", "42", "48", "56"], answer: 1, explanation: "6 groups of 7 make 42." },
-      { question: "What is 1/2 written as a decimal?", options: ["0.2", "0.25", "0.5", "1.2"], answer: 2, explanation: "One half is equal to 0.5." },
-      { question: "A square has sides of 5 cm. What is its perimeter?", options: ["10 cm", "15 cm", "20 cm", "25 cm"], answer: 2, explanation: "A square has four equal sides, so 4 × 5 = 20 cm." },
-    ],
-    science: [
-      { question: "What is the process by which plants make food?", options: ["Respiration", "Photosynthesis", "Digestion", "Evaporation"], answer: 1, explanation: "Plants use photosynthesis to make food using light energy." },
-      { question: "What is the chemical formula of water?", options: ["CO₂", "O₂", "H₂O", "NaCl"], answer: 2, explanation: "A water molecule contains two hydrogen atoms and one oxygen atom." },
-      { question: "The Sun is a…", options: ["Planet", "Moon", "Star", "Comet"], answer: 2, explanation: "The Sun is the star at the centre of our solar system." },
-    ],
-    english: [
-      { question: "What is the plural of 'child'?", options: ["Childs", "Childes", "Children", "Childrens"], answer: 2, explanation: "The plural form of child is children." },
-      { question: "Which word is a noun?", options: ["Quickly", "Beautiful", "Teacher", "Run"], answer: 2, explanation: "Teacher is a noun because it names a person." },
-      { question: "Choose the correct sentence.", options: ["She go to school.", "She goes to school.", "She going school.", "She gone to school."], answer: 1, explanation: "With 'she', the simple present form is 'goes'." },
-    ],
-  },
-  "ಕನ್ನಡ": {
-    math: [
-      { question: "6 × 7 ಎಷ್ಟು?", options: ["36", "42", "48", "56"], answer: 1, explanation: "7 ಅನ್ನು 6 ಬಾರಿ ಸೇರಿಸಿದರೆ 42 ಆಗುತ್ತದೆ." },
-      { question: "1/2 ಅನ್ನು ದಶಮಾಂಶದಲ್ಲಿ ಹೇಗೆ ಬರೆಯಬಹುದು?", options: ["0.2", "0.25", "0.5", "1.2"], answer: 2, explanation: "ಒಂದು ಅರ್ಧವು 0.5 ಕ್ಕೆ ಸಮಾನ." },
-      { question: "ಒಂದು ಚೌಕದ ಪ್ರತಿ ಬದಿ 5 ಸೆಂ.ಮೀ. ಅದರ ಪರಿಧಿ ಎಷ್ಟು?", options: ["10 ಸೆಂ.ಮೀ.", "15 ಸೆಂ.ಮೀ.", "20 ಸೆಂ.ಮೀ.", "25 ಸೆಂ.ಮೀ."], answer: 2, explanation: "ಚೌಕಕ್ಕೆ ನಾಲ್ಕು ಸಮಾನ ಬದಿಗಳಿವೆ: 4 × 5 = 20 ಸೆಂ.ಮೀ." },
-    ],
-    science: [
-      { question: "ಸಸ್ಯಗಳು ಆಹಾರ ತಯಾರಿಸುವ ಪ್ರಕ್ರಿಯೆ ಯಾವುದು?", options: ["ಉಸಿರಾಟ", "ದ್ಯುತಿಸಂಶ್ಲೇಷಣೆ", "ಜೀರ್ಣಕ್ರಿಯೆ", "ಆವಿಯಾಗುವಿಕೆ"], answer: 1, explanation: "ಸಸ್ಯಗಳು ಬೆಳಕಿನ ಶಕ್ತಿಯಿಂದ ದ್ಯುತಿಸಂಶ್ಲೇಷಣೆ ಮೂಲಕ ಆಹಾರ ತಯಾರಿಸುತ್ತವೆ." },
-      { question: "ನೀರಿನ ರಾಸಾಯನಿಕ ಸೂತ್ರ ಯಾವುದು?", options: ["CO₂", "O₂", "H₂O", "NaCl"], answer: 2, explanation: "ನೀರಿನ ಅಣುವಿನಲ್ಲಿ ಎರಡು ಹೈಡ್ರೋಜನ್ ಮತ್ತು ಒಂದು ಆಮ್ಲಜನಕ ಪರಮಾಣುಗಳಿವೆ." },
-      { question: "ಸೂರ್ಯನು ಒಂದು…", options: ["ಗ್ರಹ", "ಚಂದ್ರ", "ನಕ್ಷತ್ರ", "ಧೂಮಕೇತು"], answer: 2, explanation: "ಸೂರ್ಯನು ನಮ್ಮ ಸೌರಮಂಡಲದ ಕೇಂದ್ರದಲ್ಲಿರುವ ನಕ್ಷತ್ರ." },
-    ],
-    english: [
-      { question: "'child' ಪದದ ಬಹುವಚನ ಯಾವುದು?", options: ["Childs", "Childes", "Children", "Childrens"], answer: 2, explanation: "child ಪದದ ಸರಿಯಾದ ಬಹುವಚನ children." },
-      { question: "ಇವುಗಳಲ್ಲಿ ನಾಮಪದ ಯಾವುದು?", options: ["Quickly", "Beautiful", "Teacher", "Run"], answer: 2, explanation: "Teacher ವ್ಯಕ್ತಿಯನ್ನು ಸೂಚಿಸುವುದರಿಂದ ನಾಮಪದ." },
-      { question: "ಸರಿಯಾದ ಇಂಗ್ಲಿಷ್ ವಾಕ್ಯವನ್ನು ಆಯ್ಕೆಮಾಡಿ.", options: ["She go to school.", "She goes to school.", "She going school.", "She gone to school."], answer: 1, explanation: "She ಜೊತೆಗೆ simple present ನಲ್ಲಿ goes ಬಳಕೆಯಾಗುತ್ತದೆ." },
-    ],
-  },
-  "हिन्दी": {
-    math: [
-      { question: "6 × 7 कितना होता है?", options: ["36", "42", "48", "56"], answer: 1, explanation: "7 के 6 समूह मिलकर 42 होते हैं।" },
-      { question: "1/2 को दशमलव में कैसे लिखेंगे?", options: ["0.2", "0.25", "0.5", "1.2"], answer: 2, explanation: "एक आधा 0.5 के बराबर होता है।" },
-      { question: "एक वर्ग की हर भुजा 5 सेमी है। परिमाप कितना है?", options: ["10 सेमी", "15 सेमी", "20 सेमी", "25 सेमी"], answer: 2, explanation: "वर्ग की चार बराबर भुजाएँ होती हैं: 4 × 5 = 20 सेमी।" },
-    ],
-    science: [
-      { question: "पौधे भोजन किस प्रक्रिया से बनाते हैं?", options: ["श्वसन", "प्रकाश संश्लेषण", "पाचन", "वाष्पीकरण"], answer: 1, explanation: "पौधे प्रकाश ऊर्जा का उपयोग करके प्रकाश संश्लेषण से भोजन बनाते हैं।" },
-      { question: "पानी का रासायनिक सूत्र क्या है?", options: ["CO₂", "O₂", "H₂O", "NaCl"], answer: 2, explanation: "पानी के अणु में दो हाइड्रोजन और एक ऑक्सीजन परमाणु होते हैं।" },
-      { question: "सूर्य एक… है।", options: ["ग्रह", "चंद्रमा", "तारा", "धूमकेतु"], answer: 2, explanation: "सूर्य हमारे सौर मंडल के केंद्र का तारा है।" },
-    ],
-    english: [
-      { question: "'child' का बहुवचन क्या है?", options: ["Childs", "Childes", "Children", "Childrens"], answer: 2, explanation: "child का सही बहुवचन children है।" },
-      { question: "इनमें से संज्ञा कौन-सा शब्द है?", options: ["Quickly", "Beautiful", "Teacher", "Run"], answer: 2, explanation: "Teacher किसी व्यक्ति का नाम बताता है, इसलिए यह संज्ञा है।" },
-      { question: "सही अंग्रेज़ी वाक्य चुनें।", options: ["She go to school.", "She goes to school.", "She going school.", "She gone to school."], answer: 1, explanation: "She के साथ simple present में goes का प्रयोग होता है।" },
-    ],
-  },
-};
-
 const navItems: { id: Exclude<PageName, "Admin">; key: string; icon: typeof Home }[] = [
   { id: "Overview", key: "overview", icon: Home },
   { id: "My Learning", key: "myLearning", icon: BookMarked },
@@ -159,10 +108,16 @@ const navItems: { id: Exclude<PageName, "Admin">; key: string; icon: typeof Home
   { id: "Settings", key: "settings", icon: Settings },
 ];
 
-function IconForCourse({ name, size = 23 }: { name: Course["icon"]; size?: number }) {
-  if (name === "target") return <Target size={size} />;
-  if (name === "lightbulb") return <Lightbulb size={size} />;
-  return <BookOpen size={size} />;
+function routeFromLocation(): { page: PageName; courseId: string | null; moduleId: string | null; lessonId: string | null; tutorSubject: "math" | "science" | "english" | "general" } {
+  const params = new URLSearchParams(window.location.search);
+  if (params.get("admin") === "1") return { page: "Admin", courseId: null, moduleId: null, lessonId: null, tutorSubject: "general" };
+  const requestedPage = params.get("view");
+  const validPages: WorkspacePage[] = ["Overview", "My Learning", "AI Tutor", "Practice & Quizzes", "Achievements", "Settings"];
+  const courseId = params.get("course");
+  const page = validPages.includes(requestedPage as WorkspacePage) ? requestedPage as WorkspacePage : courseId ? "My Learning" : "Overview";
+  const subjectValue = params.get("subject");
+  const tutorSubject = subjectValue === "math" || subjectValue === "science" || subjectValue === "english" ? subjectValue : "general";
+  return { page, courseId, moduleId: params.get("module"), lessonId: params.get("lesson"), tutorSubject };
 }
 
 function PageHeading({ eyebrow, title, description }: { eyebrow: string; title: string; description: string }) {
@@ -170,12 +125,17 @@ function PageHeading({ eyebrow, title, description }: { eyebrow: string; title: 
 }
 
 export default function HomePage() {
+  const router = useRouter();
   const [active, setActive] = useState<PageName>("Overview");
-  const [query, setQuery] = useState("");
   const [language, setLanguage] = useState<Language>("English");
   const [mobileMenu, setMobileMenu] = useState(false);
   const [selectedCourseId, setSelectedCourseId] = useState<string | null>(null);
+  const [selectedModuleId, setSelectedModuleId] = useState<string | null>(null);
+  const [selectedLessonId, setSelectedLessonId] = useState<string | null>(null);
   const [completedLessons, setCompletedLessons] = useState<string[]>([]);
+  const [recentLessonIds, setRecentLessonIds] = useState<string[]>([]);
+  const [tutorSubject, setTutorSubject] = useState<"math" | "science" | "english" | "general">("general");
+  const previousRoute = useRef<{ page: WorkspacePage; courseId: string | null; moduleId: string | null; lessonId: string | null }>({ page: "Overview", courseId: null, moduleId: null, lessonId: null });
   const [quizSubject, setQuizSubject] = useState<SubjectId>("math");
   const [answers, setAnswers] = useState<Record<number, number>>({});
   const [quizSubmitted, setQuizSubmitted] = useState(false);
@@ -207,10 +167,15 @@ export default function HomePage() {
   const t = useCallback((key: string) => translations[language][key] ?? translations.English[key] ?? key, [language]);
   const builtInCourses = courseSets[language];
   const allCourses = useMemo(() => [...builtInCourses, ...customCourses], [builtInCourses, customCourses]);
-  const selectedCourse = allCourses.find((course) => course.id === selectedCourseId) ?? null;
-  const filteredCourses = allCourses.filter((course) => `${course.title} ${course.subtitle}`.toLowerCase().includes(query.toLowerCase()));
+  const learningCourses = useMemo(() => [...STARTER_COURSES, ...customCourses.map(normalizePublishedCourse).filter((course) => course !== null)], [customCourses]);
+  const learningCourse = learningCourses.find((course) => course.id === selectedCourseId) ?? null;
+  const selectedLearningEntry = learningCourse?.modules.flatMap((module) => module.lessons.map((lesson) => ({ module, lesson }))).find(({ lesson }) => lesson.id === selectedLessonId) ?? null;
+  const selectedLearningModule = selectedLearningEntry?.module ?? learningCourse?.modules.find((module) => module.id === selectedModuleId) ?? null;
+  const selectedLearningLesson = selectedLearningEntry?.lesson ?? null;
   const quizScore = currentQuestions.reduce((score, question, index) => score + (answers[index] === question.answer ? 1 : 0), 0);
 
+  // These browser-only values hydrate after mount to avoid server/client storage access.
+  /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
     try {
       const savedLanguage = localStorage.getItem("edubridge-language") as Language | null;
@@ -221,7 +186,10 @@ export default function HomePage() {
       if (savedDone) setCompletedLessons(JSON.parse(savedDone));
     } catch { /* Ignore invalid or unavailable local browser storage. */ }
   }, []);
+  /* eslint-enable react-hooks/set-state-in-effect */
 
+  // Restore the quiz rotation from browser storage once the client is mounted.
+  /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
     let saved: Record<SubjectId, string[]> = { math: [], science: [], english: [] };
     try {
@@ -240,6 +208,7 @@ export default function HomePage() {
     setSeenQuestionIdsBySubject(saved);
     try { localStorage.setItem("edubridge-seen-quiz-questions", JSON.stringify(saved)); } catch { /* storage unavailable */ }
   }, []);
+  /* eslint-enable react-hooks/set-state-in-effect */
 
   useEffect(() => { try { localStorage.setItem("edubridge-language", language); } catch { /* storage unavailable */ } }, [language]);
   useEffect(() => { try { localStorage.setItem("edubridge-goal", dailyGoal); } catch { /* storage unavailable */ } }, [dailyGoal]);
@@ -253,7 +222,8 @@ export default function HomePage() {
       .catch((error) => { if (!cancelled) console.error("Shared course library:", error); });
     return () => { cancelled = true; };
   }, []);
-
+  // The legacy admin entry point is encoded in the initial URL query.
+  /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
     // Administrators have a separate entry URL and do not need a student account.
     const params = new URLSearchParams(window.location.search);
@@ -262,7 +232,24 @@ export default function HomePage() {
       setActive("Admin");
     }
   }, []);
+  /* eslint-enable react-hooks/set-state-in-effect */
 
+  useEffect(() => {
+    const restoreRoute = () => {
+      const route = routeFromLocation();
+      setActive(route.page);
+      setSelectedCourseId(route.courseId);
+      setSelectedModuleId(route.moduleId);
+      setSelectedLessonId(route.lessonId);
+      setTutorSubject(route.tutorSubject);
+    };
+    restoreRoute();
+    window.addEventListener("popstate", restoreRoute);
+    return () => window.removeEventListener("popstate", restoreRoute);
+  }, []);
+
+  // Firebase's initial unavailable state must release the signed-in workspace gate.
+  /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
     if (!firebaseAuth) {
       setAuthChecking(false);
@@ -292,6 +279,14 @@ export default function HomePage() {
         if (progressResponse.ok) {
           const data = await progressResponse.json();
           if (Array.isArray(data.completedLessonIds)) setCompletedLessons(data.completedLessonIds);
+          if (Array.isArray(data.activityEvents)) {
+            const recent = data.activityEvents
+              .filter((event: unknown) => event !== null && typeof event === "object" && "type" in event && event.type === "lesson_opened" && "lessonId" in event && typeof event.lessonId === "string")
+              .map((event: { lessonId: string }) => event.lessonId)
+              .filter((lessonId: string, index: number, items: string[]) => items.indexOf(lessonId) === index)
+              .slice(0, 10);
+            setRecentLessonIds(recent);
+          }
           const cloudHistory = data.quizQuestionHistoryBySubject;
           if (cloudHistory && typeof cloudHistory === "object") {
             const serverHistory: Record<SubjectId, string[]> = {
@@ -317,7 +312,10 @@ export default function HomePage() {
       }
     });
   }, []);
+  /* eslint-enable react-hooks/set-state-in-effect */
 
+  // Start admin status feedback when entering its session-backed route.
+  /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
     if (active !== "Admin") return;
     let cancelled = false;
@@ -342,31 +340,66 @@ export default function HomePage() {
       .finally(() => { if (!cancelled) setAdminChecking(false); });
     return () => { cancelled = true; };
   }, [active]);
+  /* eslint-enable react-hooks/set-state-in-effect */
 
 
 
-  function navigate(page: PageName) {
+  function navigate(page: PageName, destination: { courseId?: string; moduleId?: string; lessonId?: string; subject?: "math" | "science" | "english" | "general" } = {}) {
     if (adminEntry && page !== "Admin") return;
-    setActive(page); setMobileMenu(false);
-    if (page !== "My Learning") setSelectedCourseId(null);
-  }
-  function openCourse(course: Course) {
-    setSelectedCourseId(course.id);
-    setActive("My Learning");
-    setMobileMenu(false);
-    if (studentUser && studentProfileComplete) {
-      void getIdToken(studentUser).then((token) => fetch("/api/progress", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ action: "lesson-opened", lessonId: course.id, subject: course.subject }),
-      })).then((response) => {
-        if (response && !response.ok) throw new Error("Lesson view was not saved.");
-        setSyncWarning("");
-      }).catch((error) => {
-        console.error("Could not record lesson view:", error);
-        setSyncWarning("Your lesson opened, but its activity could not be synced to your account. Check your connection and try again.");
-      });
+    if (page === "AI Tutor" && active !== "AI Tutor" && active !== "Admin") {
+      previousRoute.current = { page: active, courseId: selectedCourseId, moduleId: selectedModuleId, lessonId: selectedLessonId };
     }
+    setActive(page);
+    setMobileMenu(false);
+    setSelectedCourseId(destination.courseId ?? null);
+    setSelectedModuleId(destination.moduleId ?? null);
+    setSelectedLessonId(destination.lessonId ?? null);
+    if (page === "AI Tutor") setTutorSubject(destination.subject ?? "general");
+    const params = new URLSearchParams();
+    if (page === "Admin") params.set("admin", "1");
+    else if (page !== "Overview") params.set("view", page);
+    if (destination.courseId) params.set("course", destination.courseId);
+    if (destination.moduleId) params.set("module", destination.moduleId);
+    if (destination.lessonId) params.set("lesson", destination.lessonId);
+    if (page === "AI Tutor" && destination.subject && destination.subject !== "general") params.set("subject", destination.subject);
+    const search = params.toString();
+    router.push(search ? `/?${search}` : "/", { scroll: false });
+  }
+  function openLearningCourse(courseId: string, moduleId?: string) {
+    navigate("My Learning", { courseId, moduleId });
+  }
+  function openLearningLesson(courseId: string, moduleId: string, lessonId: string) {
+    navigate("My Learning", { courseId, moduleId, lessonId });
+    const course = learningCourses.find((item) => item.id === courseId);
+    if (!course || !studentUser || !studentProfileComplete) return;
+    void getIdToken(studentUser).then((token) => fetch("/api/progress", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ action: "lesson-opened", lessonId, subject: course.subject }),
+    })).then((response) => {
+      if (!response.ok) throw new Error("Lesson view was not saved.");
+      setRecentLessonIds((items) => [lessonId, ...items.filter((id) => id !== lessonId)].slice(0, 10));
+      setSyncWarning("");
+    }).catch((error) => {
+      console.error("Could not record lesson view:", error);
+      setSyncWarning("Your lesson opened, but its activity could not be synced to your account. Check your connection and try again.");
+    });
+  }
+  function goBack() {
+    if (active === "My Learning" && selectedLessonId && selectedCourseId) {
+      openLearningCourse(selectedCourseId);
+      return;
+    }
+    if (active === "My Learning" && selectedCourseId) {
+      navigate("My Learning");
+      return;
+    }
+    if (active === "AI Tutor") {
+      const previous = previousRoute.current;
+      navigate(previous.page, { courseId: previous.courseId ?? undefined, moduleId: previous.moduleId ?? undefined, lessonId: previous.lessonId ?? undefined });
+      return;
+    }
+    navigate("Overview");
   }
   function nextQuizRound(subject: SubjectId) {
     quizSubjectRef.current = subject;
@@ -383,14 +416,13 @@ export default function HomePage() {
   function resetQuiz() { nextQuizRound(quizSubject); }
   function changeQuizSubject(subject: SubjectId) { quizSubjectRef.current = subject; setQuizSubject(subject); nextQuizRound(subject); }
 
-  async function markLessonCompleted(lessonId: string, wasComplete: boolean) {
-    const completed = !wasComplete;
+  async function markLessonCompleted(lessonId: string, lessonSubject: string, completed: boolean) {
+    const wasComplete = completedLessons.includes(lessonId);
     if (studentUser && !studentProfileComplete) return;
     setCompletedLessons((current) => completed ? (current.includes(lessonId) ? current : [...current, lessonId]) : current.filter((id) => id !== lessonId));
     if (!studentUser || !studentProfileComplete) return;
     try {
       const token = await getIdToken(studentUser);
-      const lessonSubject = selectedCourse?.subject ?? "general";
       const response = await fetch("/api/progress", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ action: "lesson-completed", lessonId, completed, subject: lessonSubject }) });
       if (!response.ok) throw new Error("Progress could not be synced. Please sign in again.");
     } catch (error) {
@@ -462,16 +494,20 @@ export default function HomePage() {
   }
 
   const pageContent = () => {
-    if (active === "AI Tutor") return <AITutorPanel key={language} language={language} studentUser={studentUser} profileComplete={studentProfileComplete} />;
+    if (active === "AI Tutor") return null;
 
-    if (active === "My Learning") {
-      if (selectedCourse) {
-        const isComplete = completedLessons.includes(selectedCourse.id);
-        return <div className="mx-auto max-w-[1100px] p-5 md:p-9"><button type="button" onClick={() => setSelectedCourseId(null)} className="mb-6 inline-flex items-center gap-2 text-sm font-semibold text-indigo-600 hover:text-indigo-800"><ChevronLeft size={17} /> {t("backSubjects")}</button><PageHeading eyebrow={t("lesson")} title={selectedCourse.topic} description={`${selectedCourse.title} · ${t("beginner")}`} /><div className="grid gap-6 lg:grid-cols-[1fr_300px]"><article className="rounded-3xl border border-slate-200 bg-white p-6 md:p-8"><div className="mb-5 flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-700"><BookOpen size={27} /></div><h3 className="mb-3 text-xl font-bold text-slate-900">{t("understand")}</h3><p className="text-sm leading-7 text-slate-600">{selectedCourse.explanation}</p><h4 className="mb-3 mt-7 font-bold text-slate-900">{t("remember")}</h4><ul className="space-y-3">{selectedCourse.points.map((point) => <li key={point} className="flex gap-3 text-sm leading-6 text-slate-600"><CheckCircle2 size={18} className="mt-0.5 shrink-0 text-emerald-600" />{point}</li>)}</ul><div className="mt-8 rounded-2xl bg-indigo-50 p-5"><p className="font-bold text-indigo-900">{t("think")}</p><p className="mt-2 text-sm leading-6 text-indigo-800">{t("thinkText")}</p><button type="button" onClick={() => navigate("AI Tutor")} className="mt-4 inline-flex items-center gap-2 text-sm font-bold text-indigo-700">{t("askAITutor")} <ArrowRight size={16} /></button></div>{(!studentUser || !studentProfileComplete) && <p className="mb-3 rounded-xl bg-indigo-50 p-3 text-xs text-indigo-800">Log in and complete your profile to save this lesson to your personal learning record. <Link href="/account" className="font-bold underline">Student account</Link></p>}<button type="button" onClick={() => void markLessonCompleted(selectedCourse.id, isComplete)} className={`mt-6 flex w-full items-center justify-center gap-2 rounded-xl py-3 text-sm font-bold ${isComplete ? "border border-emerald-200 bg-emerald-50 text-emerald-700" : "bg-indigo-600 text-white hover:bg-indigo-700"}`}>{isComplete ? <><Check size={17} /> {t("markIncomplete")}</> : <><CheckCircle2 size={17} /> {t("markComplete")}</>}</button></article><aside className="h-fit rounded-3xl border border-slate-200 bg-white p-5"><p className="font-bold text-slate-900">{t("lesson")}</p><div className="mt-4 space-y-3 text-sm"><div className="flex items-center gap-2 text-slate-600"><Clock3 size={16} /> {t("aboutFive")}</div><div className="flex items-center gap-2 text-slate-600"><GraduationCap size={16} /> {t("beginnerLevel")}</div><div className="flex items-center gap-2 text-slate-600"><Languages size={16} /> {language}</div></div><button type="button" onClick={() => navigate("Practice & Quizzes")} className="mt-6 w-full rounded-xl border border-slate-200 py-3 text-sm font-semibold text-indigo-700 hover:bg-indigo-50">{t("practiseSubject")}</button></aside></div></div>;
-      }
-      return <div className="mx-auto max-w-[1100px] p-5 md:p-9"><PageHeading eyebrow={t("libraryEyebrow")} title={t("libraryTitle")} description={t("libraryDescription")} /><div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-indigo-50 p-4"><div className="flex items-center gap-3"><BookOpenCheck className="text-indigo-700" size={23} /><div><p className="text-sm font-bold text-indigo-950">{t("progress")}</p><p className="text-xs text-indigo-700">{completedLessons.length} {t("of")} {allCourses.length} {t("sampleLessons")}</p></div></div><div className="h-2 w-36 overflow-hidden rounded-full bg-indigo-100"><div className="h-full rounded-full bg-indigo-600" style={{ width: `${allCourses.length ? (completedLessons.length / allCourses.length) * 100 : 0}%` }} /></div></div><div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">{allCourses.map((course) => { const done = completedLessons.includes(course.id); return <div key={course.id} className="rounded-2xl border border-slate-200 bg-white p-5 transition hover:-translate-y-0.5 hover:shadow-md"><div className={`mb-4 flex h-12 w-12 items-center justify-center rounded-2xl ${course.color}`}><IconForCourse name={course.icon} /></div><h3 className="text-lg font-bold text-slate-900">{course.title}</h3><p className="mt-1 text-xs text-slate-500">{course.subtitle}</p><p className="mt-5 text-xs font-semibold text-slate-500">{t("featuredLesson")}</p><p className="mt-1 text-sm font-semibold text-slate-800">{course.topic}</p><div className="mt-4 h-2 rounded-full bg-slate-100"><div className="h-full rounded-full bg-indigo-600" style={{ width: `${done ? 100 : course.progress}%` }} /></div><div className="mt-2 flex justify-between text-xs text-slate-400"><span>{done ? t("markComplete") : course.lessonCount}</span><span>{done ? "100%" : `${course.progress}%`}</span></div><button type="button" onClick={() => openCourse(course)} className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 py-3 text-sm font-bold text-white hover:bg-indigo-700">{t("openLesson")} <ArrowRight size={16} /></button></div>; })}</div></div>;
-    }
-
+    if (active === "My Learning") return <LearningExperience
+      courses={learningCourses}
+      completedLessonIds={completedLessons}
+      recentLessonIds={recentLessonIds}
+      courseId={selectedCourseId}
+      moduleId={selectedModuleId}
+      lessonId={selectedLessonId}
+      onOpenCourse={openLearningCourse}
+      onOpenLesson={openLearningLesson}
+      onToggleLesson={(lessonId, subject, complete) => void markLessonCompleted(lessonId, subject, complete)}
+      onAskTutor={(subject) => navigate("AI Tutor", { subject: subject === "math" || subject === "science" || subject === "english" ? subject : "general" })}
+    />;
     if (active === "Practice & Quizzes") return <div className="mx-auto max-w-[1000px] p-5 md:p-9"><PageHeading eyebrow={t("quizEyebrow")} title={t("quizTitle")} description={t("quizDescription")} /><p className="-mt-4 mb-5 text-xs text-slate-500">Each round selects 10 questions at random from a bank of 35 questions for the selected subject. Question sets rotate to reduce repeats.</p>{(!studentUser || !studentProfileComplete) && <div className="mb-5 rounded-xl border border-indigo-100 bg-indigo-50 p-3 text-xs text-indigo-800">Log in and complete your profile to save quiz attempts to your personal record. <Link href="/account" className="font-bold underline">Student account</Link></div>}<div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4"><label className="text-sm font-semibold text-slate-700" htmlFor="quiz-subject">{t("chooseSubject")}</label><select id="quiz-subject" value={quizSubject} onChange={(event) => changeQuizSubject(event.target.value as SubjectId)} className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm outline-none focus:border-indigo-400"><option value="math">{t("math")}</option><option value="science">{t("science")}</option><option value="english">{t("english")}</option></select></div><div className="rounded-3xl border border-slate-200 bg-white p-5 md:p-8"><div className="mb-6 flex items-center justify-between"><div><h3 className="text-lg font-bold text-slate-900">{t(quizSubject)} {t("miniQuiz")}</h3><p className="mt-1 text-xs text-slate-500">{currentQuestions.length} {t("questions")}</p></div><span className="rounded-full bg-indigo-50 px-3 py-1.5 text-xs font-bold text-indigo-700">{Object.keys(answers).length}/{currentQuestions.length} {t("answered")}</span></div><div className="space-y-7">{currentQuestions.map((question, index) => <div key={question.id ?? `${language}-${quizSubject}-${index}`} className="border-b border-slate-100 pb-6 last:border-0"><p className="mb-4 font-semibold text-slate-900"><span className="mr-2 text-indigo-600">{index + 1}.</span>{question.question}</p><div className="grid gap-2 sm:grid-cols-2">{question.options.map((option, optionIndex) => { const chosen = answers[index] === optionIndex; const correct = quizSubmitted && question.answer === optionIndex; const wrong = quizSubmitted && chosen && !correct; return <button type="button" key={option} disabled={quizSubmitted} onClick={() => setAnswers((current) => ({ ...current, [index]: optionIndex }))} className={`rounded-xl border px-4 py-3 text-left text-sm transition ${correct ? "border-emerald-300 bg-emerald-50 text-emerald-800" : wrong ? "border-rose-300 bg-rose-50 text-rose-700" : chosen ? "border-indigo-400 bg-indigo-50 text-indigo-800" : "border-slate-200 hover:border-indigo-300 hover:bg-indigo-50"}`}>{option}</button>; })}</div>{quizSubmitted && <p className="mt-3 text-xs leading-5 text-slate-500">{question.explanation}</p>}</div>)}</div>{!quizSubmitted ? <button type="button" disabled={Object.keys(answers).length !== currentQuestions.length} onClick={() => void submitQuiz()} className="mt-2 w-full rounded-xl bg-indigo-600 py-3 text-sm font-bold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:bg-slate-300">{t("submitAnswers")}</button> : <div className="mt-2 rounded-2xl bg-emerald-50 p-5"><div className="flex items-center gap-3"><Trophy className="text-emerald-700" size={25} /><div><p className="font-bold text-emerald-900">{t("score")} {quizScore} {t("outOf")} {currentQuestions.length}</p><p className="text-xs text-emerald-800">{quizScore === currentQuestions.length ? t("excellent") : t("goodEffort")}</p></div></div><button type="button" onClick={resetQuiz} className="mt-4 rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-emerald-800">{t("tryAgain")}</button></div>}</div></div>;
 
     if (active === "Achievements") {
@@ -493,7 +529,15 @@ export default function HomePage() {
     }
 
     // Overview
-    return <div className="mx-auto max-w-[1350px] p-5 md:p-9"><div className="mb-8 flex flex-wrap items-end justify-between gap-4"><div><p className="mb-2 text-sm font-medium text-indigo-600">{t("welcome")}</p><h2 className="text-3xl font-extrabold tracking-tight text-slate-900 md:text-4xl">{t("heroTitle")}</h2><p className="mt-2 text-sm text-slate-500">{t("heroText")}</p></div><div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-500"><Globe2 size={15}/> {t("learningLanguage")}: {language}</div></div><div className="edubridge-hero-live relative mb-8 overflow-hidden rounded-[25px] bg-indigo-700 p-7 text-white md:p-10"><div className="absolute -right-12 -top-20 h-64 w-64 rounded-full border-[35px] border-white/5"/><div className="absolute -bottom-32 right-48 h-72 w-72 rounded-full bg-indigo-500/40"/><div className="relative z-10 max-w-xl"><div className="mb-5 inline-flex items-center gap-2 rounded-full bg-white/15 px-3 py-1.5 text-xs font-medium"><Sparkles size={14}/> {t("personalSpace")}</div><h3 className="text-2xl font-extrabold leading-tight md:text-3xl">{t("heroBig")}</h3><p className="mt-3 max-w-md text-sm leading-6 text-indigo-100">{t("heroDescription")}</p><button type="button" onClick={() => navigate("My Learning")} className="mt-6 inline-flex items-center gap-2 rounded-xl bg-white px-5 py-3 text-sm font-bold text-indigo-700 transition hover:bg-indigo-50">{t("continueLearning")} <ArrowRight size={17}/></button></div></div><div className="mb-9 grid grid-cols-2 gap-4 xl:grid-cols-4">{[{ label: t("lessonsCompleted"), value: String(completedLessons.length), note: t("thisDemo"), icon: BookOpen, style: "bg-blue-50 text-blue-700" },{ label: t("learningStreak"), value: "1 day", note: t("startHabit"), icon: Flame, style: "bg-orange-50 text-orange-600" },{ label: t("studyTime"), value: "0 min", note: t("thisSession"), icon: Clock3, style: "bg-emerald-50 text-emerald-700" },{ label: t("quizAverage"), value: quizDone ? "Completed" : "—", note: t("takeQuiz"), icon: Trophy, style: "bg-violet-50 text-violet-700" }].map((stat) => {const Icon=stat.icon;return <div key={stat.label} className="rounded-2xl border border-slate-200 bg-white p-5"><div className={`mb-4 flex h-10 w-10 items-center justify-center rounded-xl ${stat.style}`}><Icon size={20}/></div><p className="text-2xl font-extrabold text-slate-900">{stat.value}</p><p className="mt-1 text-xs font-semibold text-slate-600">{stat.label}</p><p className="mt-1 text-[11px] text-slate-400">{stat.note}</p></div>;})}</div><div className="grid gap-8 xl:grid-cols-[1fr_330px]"><div><div className="mb-5 flex items-center justify-between"><div><h3 className="text-lg font-extrabold text-slate-900">{t("yourSubjects")}</h3><p className="mt-1 text-xs text-slate-400">{t("pickUp")}</p></div><button type="button" onClick={() => navigate("My Learning")} className="flex items-center gap-1 text-xs font-bold text-indigo-600">{t("viewAll")} <ArrowRight size={15}/></button></div><div className="space-y-4">{filteredCourses.map((course) => {const done=completedLessons.includes(course.id);return <div key={course.id} className="rounded-2xl border border-slate-200 bg-white p-5 transition hover:border-indigo-200 hover:shadow-sm"><div className="flex flex-wrap items-center justify-between gap-4"><div className="flex items-center gap-4"><div className={`flex h-12 w-12 items-center justify-center rounded-2xl ${course.color}`}><IconForCourse name={course.icon}/></div><div><h4 className="font-bold text-slate-900">{course.title}</h4><p className="mt-1 text-xs text-slate-400">{course.subtitle}</p></div></div><span className="text-xs text-slate-400">{course.lessonCount}</span></div><div className="mt-5 flex items-center justify-between text-xs"><span className="text-slate-500">{t("courseProgress")}</span><span className="font-bold text-indigo-700">{done ? 100 : course.progress}%</span></div><div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-indigo-600 transition-all" style={{width:`${done?100:course.progress}%`}}/></div><button type="button" onClick={() => openCourse(course)} className="mt-4 inline-flex items-center gap-2 text-xs font-bold text-indigo-600 hover:text-indigo-800"><Play size={13}/> {t("openLesson")}</button></div>;})}{filteredCourses.length===0 && <div className="rounded-2xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-400">No subjects found.</div>}</div></div><div className="space-y-5"><div className="rounded-2xl border border-indigo-100 bg-white p-5"><div className="mb-4 flex items-center gap-3"><div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-indigo-100 text-indigo-700"><Bot size={23}/></div><div><h3 className="font-bold text-slate-900">{t("aiBuddy")}</h3><p className="text-[11px] text-emerald-600">{t("personalCompanion")}</p></div></div><p className="text-xs leading-6 text-slate-500">{t("confused")}</p><button type="button" onClick={() => navigate("AI Tutor")} className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 py-3 text-xs font-bold text-white hover:bg-indigo-700"><MessageCircle size={15}/> {t("askTutor")}</button></div><div className="rounded-2xl border border-slate-200 bg-white p-5"><div className="mb-4 flex items-center justify-between"><h3 className="font-bold text-slate-900">{t("dailyGoal")}</h3><Target size={19} className="text-emerald-600"/></div><div className="flex items-end gap-2"><span className="text-3xl font-extrabold text-slate-900">0</span><span className="pb-1 text-xs text-slate-400">/ {dailyGoal} minutes</span></div><div className="mt-4 h-2 rounded-full bg-slate-100"><div className="h-full w-0 rounded-full bg-emerald-500"/></div><p className="mt-3 text-xs text-slate-500">{t("chooseLesson")}</p></div><div className="rounded-2xl bg-emerald-50 p-5"><div className="flex items-center gap-2 text-emerald-800"><Globe2 size={19}/><h3 className="text-sm font-bold">{t("learnAnywhere")}</h3></div><p className="mt-2 text-xs leading-5 text-emerald-700">{t("offlineText")}</p><button type="button" onClick={() => navigate("My Learning")} className="mt-3 text-xs font-bold text-emerald-800">{t("exploreResources")} →</button></div></div></div><footer className="mt-12 border-t border-slate-200 py-6 text-center text-xs text-slate-400">{t("footer")}<br/><span className="mt-1 inline-block">{t("footer2")}</span></footer></div>;
+    return <OverviewDashboard
+      courses={learningCourses}
+      completedLessonIds={completedLessons}
+      recentLessonIds={recentLessonIds}
+      onSelectCourse={openLearningCourse}
+      onSelectLesson={openLearningLesson}
+      onOpenTutor={() => navigate("AI Tutor")}
+      onOpenQuizzes={() => navigate("Practice & Quizzes")}
+    />;
   };
 
   // Never show the learner workspace until Firebase has restored a valid
@@ -505,5 +549,5 @@ export default function HomePage() {
     return <StudentAccountPanel />;
   }
 
-  return <main className="min-h-screen bg-transparent text-slate-800"><div className="mx-auto flex min-h-screen max-w-[1600px]"><aside className="hidden w-[250px] shrink-0 flex-col border-r border-slate-200 bg-white px-5 py-7 lg:flex"><div className="mb-12 flex items-center gap-3 px-2"><div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-indigo-600 text-white"><GraduationCap size={25}/></div><div><h1 className="text-lg font-extrabold tracking-tight">{t("brand")}</h1><p className="text-[11px] text-slate-400">{t("tagline")}</p></div></div><p className="mb-3 px-3 text-[10px] font-bold uppercase tracking-[0.15em] text-slate-400">{t("learningSpace")}</p><nav className="space-y-1">{navItems.map((item) => {const Icon=item.icon;return <button type="button" key={item.id} onClick={() => navigate(item.id)} className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-medium transition ${active===item.id?"bg-indigo-50 text-indigo-700":"text-slate-500 hover:bg-slate-50 hover:text-slate-900"}`}><Icon size={19}/>{t(item.key)}{item.id==="AI Tutor"&&<span className="ml-auto rounded-full bg-emerald-100 px-2 py-0.5 text-[9px] font-bold text-emerald-700">AI</span>}</button>;})}</nav><div className="mt-auto rounded-2xl bg-indigo-600 p-4 text-white"><div className="mb-3 flex h-9 w-9 items-center justify-center rounded-xl bg-white/15"><Sparkles size={19}/></div><p className="text-sm font-bold">{language==="English"?"Every learner matters.":language==="ಕನ್ನಡ"?"ಪ್ರತಿಯೊಬ್ಬ ವಿದ್ಯಾರ್ಥಿಯೂ ಮುಖ್ಯ.":"हर विद्यार्थी महत्वपूर्ण है।"}</p><p className="mt-1 text-xs leading-5 text-indigo-100">{t("tagline")}</p><div className="mt-4 flex items-center gap-2 text-xs font-semibold"><Globe2 size={14}/> {t("footer2")}</div></div></aside><section className="min-w-0 flex-1"><header className="sticky top-0 z-20 flex h-[76px] items-center justify-between gap-2 border-b border-slate-200 bg-white/95 px-4 backdrop-blur md:px-9"><div className="flex items-center gap-3"><button type="button" className="rounded-lg p-2 hover:bg-slate-100 lg:hidden" onClick={() => setMobileMenu((open) => !open)} aria-label="Toggle menu">{mobileMenu?<X size={22}/>:<Menu size={22}/>}</button><div><p className="text-xs text-slate-400">{active==="Admin"?t("admin"):t("studentWorkspace")}</p><p className="text-sm font-bold">{active==="Admin"?t("adminTitle"):t(navItems.find((item)=>item.id===active)?.key??"overview")}</p></div></div><div className="flex items-center gap-2 sm:gap-3"><div className="hidden items-center gap-2 rounded-xl border border-slate-200 px-3 py-2 sm:flex"><Search size={16} className="text-slate-400"/><input value={query} onChange={(event)=>setQuery(event.target.value)} placeholder={t("search")} className="w-28 bg-transparent text-xs outline-none md:w-40"/></div><select value={language} onChange={(event)=>setLanguage(event.target.value as Language)} className="max-w-[112px] rounded-xl border border-slate-200 bg-white px-2 py-2 text-xs outline-none" aria-label="Select language"><option value="English">English</option><option value="ಕನ್ನಡ">ಕನ್ನಡ</option><option value="हिन्दी">हिन्दी</option></select><button type="button" onClick={()=>navigate("Admin")} className={`inline-flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-bold ${active==="Admin"?"border-indigo-200 bg-indigo-50 text-indigo-700":"border-slate-200 text-slate-600 hover:bg-slate-50"}`}><ShieldCheck size={15}/><span className="hidden xs:inline">{t("admin")}</span></button><Link href="/account" title="Student account" aria-label="Student account" className="inline-flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-600 hover:bg-slate-50"><UserRound size={15}/><span className="hidden sm:inline">{studentUser ? "My account" : "Login / Register"}</span></Link></div></header>{syncWarning && <div role="alert" className="mx-4 mt-3 flex items-start justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900 md:mx-9"><span>{syncWarning}</span><button type="button" onClick={() => setSyncWarning("")} className="shrink-0 font-bold underline">Dismiss</button></div>}{mobileMenu&&<div className="absolute left-0 right-0 z-30 border-b border-slate-200 bg-white p-4 shadow-lg lg:hidden">{navItems.map((item)=>{const Icon=item.icon;return <button type="button" key={item.id} onClick={()=>navigate(item.id)} className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-sm ${active===item.id?"bg-indigo-50 text-indigo-700":"hover:bg-slate-50"}`}><Icon size={18}/>{t(item.key)}</button>;})}<button type="button" onClick={()=>navigate("Admin")} className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-sm"><ShieldCheck size={18}/>{t("admin")}</button></div>}<div key={active} className="edubridge-page-enter">{pageContent()}</div></section></div></main>;
+  return <main className="min-h-screen bg-transparent text-slate-800"><div className="mx-auto flex min-h-screen max-w-[1600px]"><aside className="hidden w-[250px] shrink-0 flex-col border-r border-slate-200 bg-white px-5 py-7 lg:flex"><div className="mb-12 flex items-center gap-3 px-2"><div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-indigo-600 text-white"><GraduationCap size={25}/></div><div><h1 className="text-lg font-extrabold tracking-tight">{t("brand")}</h1><p className="text-[11px] text-slate-400">{t("tagline")}</p></div></div><p className="mb-3 px-3 text-[10px] font-bold uppercase tracking-[0.15em] text-slate-400">{t("learningSpace")}</p><nav className="space-y-1">{navItems.map((item) => {const Icon=item.icon;return <button type="button" key={item.id} onClick={() => navigate(item.id)} className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-medium transition ${active===item.id?"bg-indigo-50 text-indigo-700":"text-slate-500 hover:bg-slate-50 hover:text-slate-900"}`}><Icon size={19}/>{t(item.key)}{item.id==="AI Tutor"&&<span className="ml-auto rounded-full bg-emerald-100 px-2 py-0.5 text-[9px] font-bold text-emerald-700">AI</span>}</button>;})}</nav><div className="mt-auto rounded-2xl bg-indigo-600 p-4 text-white"><div className="mb-3 flex h-9 w-9 items-center justify-center rounded-xl bg-white/15"><Sparkles size={19}/></div><p className="text-sm font-bold">{language==="English"?"Every learner matters.":language==="ಕನ್ನಡ"?"ಪ್ರತಿಯೊಬ್ಬ ವಿದ್ಯಾರ್ಥಿಯೂ ಮುಖ್ಯ.":"हर विद्यार्थी महत्वपूर्ण है।"}</p><p className="mt-1 text-xs leading-5 text-indigo-100">{t("tagline")}</p><div className="mt-4 flex items-center gap-2 text-xs font-semibold"><Globe2 size={14}/> {t("footer2")}</div></div></aside><section className="min-w-0 flex-1"><header className="sticky top-0 z-20 flex h-[76px] items-center justify-between gap-2 border-b border-slate-200 bg-white/95 px-3 backdrop-blur sm:px-5 md:px-6"><div className="flex shrink-0 items-center gap-2 sm:gap-3"><button type="button" className="rounded-lg p-2 hover:bg-slate-100 lg:hidden" onClick={() => setMobileMenu((open) => !open)} aria-label="Toggle menu">{mobileMenu?<X size={22}/>:<Menu size={22}/>}</button><div className="hidden sm:block"><p className="text-xs text-slate-400">{active==="Admin"?t("admin"):t("studentWorkspace")}</p><p className="text-sm font-bold">{active==="Admin"?t("adminTitle"):t(navItems.find((item)=>item.id===active)?.key??"overview")}</p></div></div><div className="flex min-w-0 flex-1 items-center justify-end gap-2 sm:justify-center sm:gap-3"><GlobalSearch courses={learningCourses} onSelect={(destination: SearchDestination) => { if (destination.lessonId && destination.courseId && destination.moduleId) openLearningLesson(destination.courseId, destination.moduleId, destination.lessonId); else if (destination.courseId) openLearningCourse(destination.courseId, destination.moduleId); else navigate(destination.page); }} /><select value={language} onChange={(event)=>setLanguage(event.target.value as Language)} className="max-w-[90px] rounded-xl border border-slate-200 bg-white px-2 py-2 text-xs outline-none sm:max-w-[112px]" aria-label="Select language"><option value="English">English</option><option value="ಕನ್ನಡ">ಕನ್ನಡ</option><option value="हिन्दी">हिन्दी</option></select><button type="button" onClick={()=>navigate("Admin")} className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-2 text-xs font-bold sm:px-3 ${active==="Admin"?"border-indigo-200 bg-indigo-50 text-indigo-700":"border-slate-200 text-slate-600 hover:bg-slate-50"}`}><ShieldCheck size={15}/><span className="hidden xs:inline">{t("admin")}</span></button><Link href="/account" title="Student account" aria-label="Student account" className="inline-flex items-center gap-2 rounded-xl border border-slate-200 px-2.5 py-2 text-xs font-bold text-slate-600 hover:bg-slate-50 sm:px-3"><UserRound size={15}/><span className="hidden lg:inline">{studentUser ? "My account" : "Login / Register"}</span></Link></div></header>{active !== "Admin" && <AppNavigation page={active} course={learningCourse} module={selectedLearningModule} lesson={selectedLearningLesson} onBack={goBack} onNavigate={(page) => navigate(page)} onOpenCourse={(courseId) => openLearningCourse(courseId)} onOpenModule={(courseId, moduleId) => openLearningCourse(courseId, moduleId)} />}{syncWarning && <div role="alert" className="mx-4 mt-3 flex items-start justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900 md:mx-9"><span>{syncWarning}</span><button type="button" onClick={() => setSyncWarning("")} className="shrink-0 font-bold underline">Dismiss</button></div>}{mobileMenu&&<div className="absolute left-0 right-0 z-30 border-b border-slate-200 bg-white p-4 shadow-lg lg:hidden">{navItems.map((item)=>{const Icon=item.icon;return <button type="button" key={item.id} onClick={()=>navigate(item.id)} className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-sm ${active===item.id?"bg-indigo-50 text-indigo-700":"hover:bg-slate-50"}`}><Icon size={18}/>{t(item.key)}</button>;})}<button type="button" onClick={()=>navigate("Admin")} className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-sm"><ShieldCheck size={18}/>{t("admin")}</button></div>}<div key={active} className="edubridge-page-enter">{pageContent()}</div><div className={active === "AI Tutor" ? "block" : "hidden"}><AITutorPanel language={language} studentUser={studentUser} profileComplete={studentProfileComplete} subject={tutorSubject} onSubjectChange={setTutorSubject} /></div></section></div></main>;
 }

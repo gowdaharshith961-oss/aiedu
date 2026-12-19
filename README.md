@@ -1,4 +1,4 @@
-# EduBridge AI
+# EduBridge  AI
 
 **Inclusive learning, powered by AI.**
 
